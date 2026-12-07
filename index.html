@@ -78,7 +78,7 @@ const {useState,useEffect,useCallback,useMemo,useRef,createContext,useContext} =
 // ======================== CONFIG ========================
 const SUPABASE_URL = 'https://wvedhcuebfdfkhfvphlb.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_bkeGnvruQEz3MsVDZiJ03g_bhXXDjgC';
-const APP_VERSION = '1.8.0';
+const APP_VERSION = '1.9.0';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, storageKey: 'kitchen-auth' }
 });
@@ -116,7 +116,7 @@ const localDate = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth()+
 const parseDate = s => { const [y,m,d]=s.split('-').map(Number); return new Date(y,m-1,d); };
 const addWeeks = (d,n) => { const r=new Date(d); r.setDate(r.getDate()+n*7); return r; };
 const daysBetween = (a,b) => Math.round((b-a)/86400000);
-const daysAgo = s => daysBetween(parseDate(s), new Date());
+const daysAgo = s => daysBetween(parseDate(s), parseDate(localDate())); // whole days, however late in the day it is
 function fmtWeek(start) {
   const end=new Date(start); end.setDate(end.getDate()+6);
   return `${start.toLocaleDateString('en-GB',{day:'numeric',month:'short'})} – ${end.toLocaleDateString('en-GB',{day:'numeric',month:'short'})}`;
@@ -130,6 +130,8 @@ function calcRestock(purchases) {
   const avg=Math.round(total/(sorted.length-1)); const since=daysAgo(sorted[sorted.length-1]);
   return { avgDays:avg, daysSince:since, overdue:since-avg, isOverdue:since>avg };
 }
+// Running low: overdue, but not so long ago that you've probably stopped buying it
+const isLow = r => !!r && r.isOverdue && r.daysSince <= r.avgDays * 3 + 14;
 
 // Keywords match at the start of a word, so "gin" doesn't match "original"
 const kwMatch = (lower, kw) => { let i = lower.indexOf(kw); while (i >= 0) { if (i === 0 || !/[a-z]/.test(lower[i-1])) return true; i = lower.indexOf(kw, i + 1); } return false; };
@@ -2353,48 +2355,142 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared}) {
   </div>);
 }
 
+// ======================== SHOPPING HISTORY ========================
+// Ticking something off the list records the day it was bought, in one small entry per item kept in
+// the shopping data. Those entries are hidden from the list (and marked checked, so Siri skips them).
+const isHist = i => !!(i && i.hist);
+const HIST_KEEP = 12;
+const removeOne = (arr, v) => { const k = arr.lastIndexOf(v); return k < 0 ? arr : arr.filter((_, j) => j !== k); };
+function noteBought(list, name, category, date, on) {
+  const key = ingKey(name); if (!key) return list;
+  const id = 'hist:' + key, h = list.find(i => i.id === id);
+  if (on) {
+    if (!h) return [...list, { id, hist:true, checked:true, name, category: category && category !== 'Other' ? category : guessCategory(name), bought:[date] }];
+    if ((h.bought || []).includes(date)) return list;
+    return list.map(i => i.id !== id ? i : { ...i, name, category: category && category !== 'Other' ? category : i.category,
+      bought: [...(i.bought || []), date].sort().slice(-HIST_KEEP) });
+  }
+  if (!h) return list;
+  const bought = removeOne(h.bought || [], date);
+  return bought.length ? list.map(i => i.id === id ? { ...i, bought } : i) : list.filter(i => i.id !== id);
+}
+// Everything bought before, from ticked-off lists and the pantry (receipts, "Bought" taps)
+function shopCandidates(shopping, inventory) {
+  const m = new Map();
+  const add = (name, category, dates) => {
+    const key = ingKey(name); if (!key || STAPLES.has(key) || !dates?.length) return;
+    const c = m.get(key) || { key, name: name.trim(), category: 'Other', dates: new Set() };
+    dates.forEach(d => d && c.dates.add(d));
+    if (category && category !== 'Other') c.category = category;
+    m.set(key, c);
+  };
+  shopping.filter(isHist).forEach(h => add(h.name, h.category, h.bought));
+  inventory.forEach(p => add(p.name, p.category, p.purchases));
+  return [...m.values()].map(c => { const dates = [...c.dates].sort(); return { ...c, dates, last: dates[dates.length - 1], times: dates.length }; })
+    .sort((a, b) => b.times - a.times || b.last.localeCompare(a.last));
+}
+// Things you buy regularly that are about due, and aren't on the list already
+function dueSuggestions(cands, shopping) {
+  const listed = new Set(shopping.filter(i => !isHist(i)).map(i => ingKey(i.name)));
+  return cands.filter(c => !listed.has(c.key)).map(c => { const r = calcRestock(c.dates); return r && { ...c, avgDays: r.avgDays, daysSince: r.daysSince }; })
+    .filter(c => c && c.avgDays >= 1 && c.daysSince >= Math.max(1, c.avgDays - 1) && c.daysSince <= c.avgDays * 3 + 14)
+    .sort((a, b) => b.daysSince / b.avgDays - a.daysSince / a.avgDays || b.times - a.times);
+}
+const everyText = d => d === 7 ? 'Every week' : d % 7 === 0 && d <= 28 ? `Every ${d / 7} weeks` : d >= 28 && d <= 33 ? 'Every month' : `Every ~${d} day${d > 1 ? 's' : ''}`;
+const groupHead = { fontSize:'.72rem', fontWeight:700, textTransform:'uppercase', letterSpacing:'.06em', color:'var(--text-muted)', marginBottom:6, display:'flex', alignItems:'center', gap:6 };
+const rowTextBtn = { flex:1, minWidth:0, background:'none', border:'none', padding:0, textAlign:'left', cursor:'pointer', fontFamily:'inherit', color:'inherit' };
+const roundBtn = { width:32, height:32, borderRadius:'50%', border:'none', cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0 };
+
+function Toast({ flash, onUndo }) {
+  const { isDesktop } = useContext(AppCtx);
+  if (!flash) return null;
+  return (<div role="status" style={{position:'fixed',left:isDesktop?'var(--sidebar-w)':0,right:0,bottom:isDesktop?24:'calc(80px + env(safe-area-inset-bottom,0px))',zIndex:70,display:'flex',justifyContent:'center',pointerEvents:'none',padding:'0 16px'}}>
+    <div style={{pointerEvents:'auto',display:'flex',alignItems:'center',gap:12,background:'var(--text)',color:'var(--bg)',borderRadius:12,padding:'10px 14px',fontSize:'.85rem',fontWeight:500,boxShadow:'0 6px 20px rgba(0,0,0,.18)'}}>
+      {flash.msg}
+      {flash.undo && <button onClick={onUndo} style={{background:'none',border:'none',color:'inherit',fontWeight:700,cursor:'pointer',fontFamily:'inherit',fontSize:'.85rem',textDecoration:'underline',padding:0}}>Undo</button>}
+    </div>
+  </div>);
+}
+function useFlash() {
+  const [flash, setFlash] = useState(null);
+  useEffect(() => { if (!flash) return; const t = setTimeout(() => setFlash(null), flash.undo ? 7000 : 3500); return () => clearTimeout(t); }, [flash]);
+  return [flash, setFlash];
+}
+
 // ======================== PANTRY TAB ========================
+function PantryItemSheet({ item, onList, onClose, onSave, onDelete, onAddToList, onRemoveDate }) {
+  const [name, setName] = useState(item.name);
+  const [cat, setCat] = useState(CATEGORIES.includes(item.category) ? item.category : 'Other');
+  const dates = [...(item.purchases || [])].sort().reverse();
+  const r = calcRestock(item.purchases);
+  const fmt = d => parseDate(d).toLocaleDateString('en-GB', { weekday:'short', day:'numeric', month:'short' });
+  return (<Overlay open onClose={onClose} title="Pantry item">
+    <div style={S.field}><label style={S.label}>Name</label><input value={name} onChange={e => setName(e.target.value)} /></div>
+    <div style={S.field}><label style={S.label}>Category</label>
+      <select value={cat} onChange={e => setCat(e.target.value)}>{CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}</select>
+    </div>
+    <div style={S.field}>
+      <label style={S.label}>Bought {dates.length} time{dates.length !== 1 ? 's' : ''}{r ? ` · ${everyText(r.avgDays).toLowerCase()}` : ''}</label>
+      {dates.length ? <div style={{display:'flex',flexWrap:'wrap',gap:6}}>
+        {dates.slice(0, 10).map((d, k) => <span key={d + k} style={{...S.tag,gap:4,padding:'3px 4px 3px 9px',fontWeight:500,color:'var(--text)'}}>{fmt(d)}
+          <button aria-label={`Remove ${fmt(d)}`} onClick={() => onRemoveDate(d)} style={{background:'none',border:'none',cursor:'pointer',color:'var(--text-muted)',display:'flex',padding:2}}>{Icon.xSm}</button></span>)}
+      </div> : <p style={{fontSize:'.82rem',color:'var(--text-muted)'}}>No purchases recorded.</p>}
+    </div>
+    <div style={{display:'flex',gap:8,flexWrap:'wrap',marginTop:6}}>
+      <Btn primary disabled={!name.trim()} onClick={() => onSave({ name: name.trim(), category: cat })}>Save</Btn>
+      {onList ? <Btn secondary disabled>{Icon.check2} On the shopping list</Btn> : <Btn secondary onClick={onAddToList}>{Icon.cart} Add to shopping list</Btn>}
+      <Btn danger style={{marginLeft:'auto'}} onClick={() => { if (confirm(`Remove ${item.name} from the pantry?`)) onDelete(); }}>Delete</Btn>
+    </div>
+  </Overlay>);
+}
+
 function PantryTab({data, update, isDesktop}) {
-  const {inventory} = data;
+  const {inventory, shopping} = data;
   const [showAdd, setShowAdd] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [newName, setNewName] = useState('');
-  const [newCat, setNewCat] = useState('Other');
+  const [newCat, setNewCat] = useState('');
   const [receiptText, setReceiptText] = useState('');
   const [parsedItems, setParsedItems] = useState([]);
   const [importDate, setImportDate] = useState(localDate());
   const [importStep, setImportStep] = useState('paste'); // 'paste' | 'review'
+  const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState(null); // null | 'low' | a category
+  const [editId, setEditId] = useState(null);
+  const [flash, setFlash] = useFlash();
 
-  const sorted = useMemo(() => {
-    return [...inventory].map(i=>({...i,restock:calcRestock(i.purchases)}))
-      .sort((a,b) => {
-        if(a.restock?.isOverdue && !b.restock?.isOverdue) return -1;
-        if(!a.restock?.isOverdue && b.restock?.isOverdue) return 1;
-        return (a.name||'').localeCompare(b.name||'');
-      });
-  }, [inventory]);
-
-  const overdueCount = sorted.filter(i=>i.restock?.isOverdue).length;
+  const all = useMemo(() => inventory.map(i => ({ ...i, restock: calcRestock(i.purchases), cat: CATEGORIES.includes(i.category) ? i.category : 'Other' })), [inventory]);
+  const low = all.filter(i => isLow(i.restock));
+  const onList = useMemo(() => new Set(shopping.filter(i => !isHist(i) && !i.checked).map(i => ingKey(i.name))), [shopping]);
+  const cats = CATEGORIES.filter(c => all.some(i => i.cat === c));
+  const q = search.trim().toLowerCase();
+  const shown = all.filter(i => (!q || i.name.toLowerCase().includes(q)) && (!filter || (filter === 'low' ? isLow(i.restock) : i.cat === filter)));
+  const groups = {};
+  shown.forEach(i => (groups[i.cat] = groups[i.cat] || []).push(i));
+  Object.values(groups).forEach(a => a.sort((x, y) => (isLow(y.restock) ? 1 : 0) - (isLow(x.restock) ? 1 : 0) || x.name.localeCompare(y.name)));
+  const editing = editId && inventory.find(i => i.id === editId);
+  const today = localDate();
 
   function addItem() {
     if(!newName.trim()) return;
-    const today = localDate();
     const existing = inventory.find(i=>i.name.toLowerCase()===newName.trim().toLowerCase());
     if(existing) {
-      update('inventory', inv => inv.map(i=>i.id===existing.id?{...i,purchases:[...(i.purchases||[]),today]}:i));
+      update('inventory', inv => inv.map(i=>i.id===existing.id&&!(i.purchases||[]).includes(today)?{...i,purchases:[...(i.purchases||[]),today]}:i));
     } else {
-      update('inventory', inv => [...inv, {id:genId(),name:newName.trim(),category:newCat,purchases:[today],createdAt:new Date().toISOString()}]);
+      update('inventory', inv => [...inv, {id:genId(),name:newName.trim(),category:newCat||guessCategory(newName.trim()),purchases:[today],createdAt:new Date().toISOString()}]);
     }
-    setNewName(''); setNewCat('Other'); setShowAdd(false);
+    setNewName(''); setNewCat(''); setShowAdd(false);
   }
 
   function markBought(item) {
-    const today = localDate();
+    if ((item.purchases || []).includes(today)) return;
     update('inventory', inv => inv.map(i=>i.id===item.id?{...i,purchases:[...(i.purchases||[]),today]}:i));
   }
-
-  function removeItem(id) {
-    update('inventory', inv => inv.filter(i=>i.id!==id));
+  function setItem(id, fn) { update('inventory', inv => inv.map(i => i.id === id ? fn(i) : i)); }
+  function addToList(items) {
+    const fresh = items.filter(i => !onList.has(ingKey(i.name)));
+    if (fresh.length) update('shopping', l => [...l, ...fresh.map(i => ({ id:genId(), name:i.name, qty:'', category:i.category || 'Other', checked:false, addedAt:new Date().toISOString() }))]);
+    setFlash({ msg: fresh.length ? `Added ${fresh.length === 1 ? fresh[0].name : fresh.length + ' items'} to the shopping list` : 'Already on the shopping list' });
   }
 
   // Receipt import
@@ -2420,7 +2516,8 @@ function PantryTab({data, update, isDesktop}) {
       for (const item of selected) {
         const existing = updated.find(i => i.name.toLowerCase() === item.name.toLowerCase());
         if (existing) {
-          updated = updated.map(i => i.id===existing.id ? {...i, purchases:[...(i.purchases||[]),importDate]} : i);
+          if (!(existing.purchases || []).includes(importDate))
+            updated = updated.map(i => i.id===existing.id ? {...i, purchases:[...(i.purchases||[]),importDate]} : i);
         } else {
           updated.push({id:genId(), name:item.name, category:item.category, purchases:[importDate], createdAt:new Date().toISOString()});
         }
@@ -2436,57 +2533,87 @@ function PantryTab({data, update, isDesktop}) {
   }
 
   const selectedCount = parsedItems.filter(i=>i.selected).length;
+  const lowToAdd = low.filter(i => !onList.has(ingKey(i.name)));
 
   return (<div>
-      <PageHead title="Pantry">
+      <PageHead title="Pantry" sub={inventory.length ? `${inventory.length} item${inventory.length !== 1 ? 's' : ''}` : null}>
         <Btn secondary sm onClick={()=>setShowImport(true)}>{Icon.receipt} Receipt</Btn>
         <Btn primary sm onClick={()=>setShowAdd(true)} aria-label="Add item">{Icon.plus} Add</Btn>
       </PageHead>
 
-    {overdueCount>0 && (
-      <div style={{background:'var(--warning-bg)',borderRadius:10,padding:'10px 14px',marginBottom:14,fontSize:'.85rem',color:'var(--warning)',fontWeight:500}}>
-        {overdueCount} item{overdueCount>1?'s':''} may need restocking
+    {low.length>0 && (
+      <div style={{background:'var(--warning-bg)',borderRadius:10,padding:'8px 8px 8px 14px',marginBottom:14,display:'flex',alignItems:'center',gap:10,maxWidth:isDesktop?640:undefined}}>
+        <span style={{flex:1,fontSize:'.85rem',color:'var(--warning)',fontWeight:500}}>{low.length} item{low.length>1?'s':''} may need restocking</span>
+        {lowToAdd.length > 0
+          ? <Btn sm style={{background:'var(--surface)',color:'var(--warning)'}} onClick={() => addToList(lowToAdd)}>{Icon.cart} Add {lowToAdd.length > 1 ? 'them' : 'it'} to the list</Btn>
+          : <span style={{fontSize:'.78rem',color:'var(--warning)',padding:'0 6px',display:'flex',alignItems:'center',gap:4}}>{Icon.check2} On the list</span>}
       </div>
     )}
 
+    {inventory.length > 6 && (<>
+      <div style={{position:'relative',marginBottom:10,maxWidth:isDesktop?640:undefined}}>
+        <span style={{position:'absolute',left:12,top:'50%',transform:'translateY(-50%)',color:'var(--text-muted)',pointerEvents:'none',display:'flex'}}>{Icon.search}</span>
+        <input type="search" style={{paddingLeft:36}} placeholder="Search the pantry" value={search} onChange={e=>setSearch(e.target.value)} />
+      </div>
+      <div className="hscroll" style={{display:'flex',gap:6,overflowX:'auto',margin:isDesktop?'0 0 16px':'0 -16px 14px',padding:isDesktop?0:'0 16px',flexWrap:isDesktop?'wrap':'nowrap'}}>
+        <button aria-pressed={!filter} style={{...S.chip,...(!filter&&S.chipOn)}} onClick={()=>setFilter(null)}>All</button>
+        {low.length > 0 && <button aria-pressed={filter==='low'} style={{...S.chip,...(filter==='low'&&S.chipOn)}} onClick={()=>setFilter(filter==='low'?null:'low')}>Running low · {low.length}</button>}
+        {cats.length > 1 && cats.map(c => <button key={c} aria-pressed={filter===c} style={{...S.chip,...(filter===c&&S.chipOn)}} onClick={()=>setFilter(filter===c?null:c)}><CatDot cat={c} /> {c}</button>)}
+      </div>
+    </>)}
+
     {inventory.length===0 ? (
       <EmptyState icon={Icon.boxLg} title="Your pantry is empty" msg="Add things when you buy them and the app learns how often you restock. Or import a supermarket receipt." action="Add item" onAction={()=>setShowAdd(true)} />
-    ) : (
-      <div style={isDesktop ? S.cardGrid : {}}>
-        {sorted.map(item => {
-          const r = item.restock;
-          const lastDate = item.purchases?.length ? [...item.purchases].sort().pop() : null;
-          return (
-            <div key={item.id} style={isDesktop ? {...S.card,marginBottom:0} : S.itemRow}>
-              <div style={{display:'flex',alignItems:'center',gap:12,width:'100%'}}>
-                <CatDot cat={item.category} />
-                <div style={{flex:1,minWidth:0}}>
-                  <div style={{display:'flex',alignItems:'center',gap:8}}>
-                    <span style={S.itemName}>{item.name}</span>
-                    {r?.isOverdue && <span style={{...S.badge,background:'var(--warning-bg)',color:'var(--warning)'}}>Overdue {r.overdue}d</span>}
-                  </div>
-                  <div style={S.itemMeta}>
-                    {lastDate && <>Last bought {relDate(lastDate).toLowerCase()}</>}
-                    {r && <> · Every ~{r.avgDays} days</>}
-                    {!r && item.purchases?.length===1 && <> · Buy again to track frequency</>}
-                  </div>
-                </div>
-                <div style={{display:'flex',gap:4,flexShrink:0}}>
-                  <Btn secondary sm onClick={()=>markBought(item)}>Bought</Btn>
-                  <button style={{...S.iconBtn,width:30,height:30,borderRadius:8}} aria-label={`Remove ${item.name}`} onClick={()=>removeItem(item.id)}>{Icon.xSm}</button>
+    ) : shown.length === 0 ? (
+      <p style={{color:'var(--text-muted)',fontSize:'.9rem',padding:'20px 0'}}>Nothing matches{q ? ` “${search.trim()}”` : ''}.</p>
+    ) : <div style={isDesktop ? {display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(320px,1fr))',gap:16,alignItems:'start'} : {}}>
+      {CATEGORIES.filter(c => groups[c]).map(cat => (
+      <section key={cat} style={isDesktop ? {...S.card,margin:0,padding:'12px 16px 4px'} : {marginBottom:16}} aria-label={cat}>
+        <div style={groupHead}><CatDot cat={cat} /> {cat} <span style={{fontWeight:500,opacity:.7}}>{groups[cat].length}</span></div>
+        <div>
+          {groups[cat].map((item, k) => {
+            const r = item.restock;
+            const lastDate = item.purchases?.length ? [...item.purchases].sort().pop() : null;
+            const listed = onList.has(ingKey(item.name)), boughtToday = lastDate === today;
+            return (
+              <div key={item.id} style={{...S.itemRow,...(isDesktop && {padding:'10px 0'}),...(isDesktop && k === groups[cat].length - 1 && {borderBottom:'none'})}}>
+                <div style={{display:'flex',alignItems:'center',gap:12,width:'100%'}}>
+                  <button style={rowTextBtn} aria-label={`Edit ${item.name}`} onClick={() => setEditId(item.id)}>
+                    <div style={{display:'flex',alignItems:'center',gap:6,flexWrap:'wrap'}}>
+                      <span style={S.itemName}>{item.name}</span>
+                      {isLow(r) && <span style={{...S.badge,background:'var(--warning-bg)',color:'var(--warning)'}}>Overdue {r.overdue}d</span>}
+                      {listed && <span style={{...S.badge,background:'var(--accent-bg)',color:'var(--accent)'}}>On list</span>}
+                    </div>
+                    <div style={S.itemMeta}>
+                      {lastDate && <>Last bought {relDate(lastDate).toLowerCase()}</>}
+                      {r && <> · {everyText(r.avgDays).toLowerCase()}</>}
+                      {!r && item.purchases?.length===1 && !boughtToday && <> · Buy again to track</>}
+                    </div>
+                  </button>
+                  {boughtToday
+                    ? <span style={{fontSize:'.78rem',color:'var(--success)',fontWeight:600,display:'flex',alignItems:'center',gap:4,padding:'0 6px',flexShrink:0}}>{Icon.check2} Today</span>
+                    : <Btn secondary sm onClick={()=>markBought(item)}>Bought</Btn>}
                 </div>
               </div>
-            </div>
-          );
-        })}
-      </div>
-    )}
+            );
+          })}
+        </div>
+      </section>
+    ))}</div>}
+
+    <Toast flash={flash} />
+
+    {editing && <PantryItemSheet key={editing.id} item={editing} onList={onList.has(ingKey(editing.name))} onClose={() => setEditId(null)}
+      onSave={v => { setItem(editing.id, i => ({ ...i, ...v })); setEditId(null); }}
+      onDelete={() => { update('inventory', inv => inv.filter(i => i.id !== editing.id)); setEditId(null); }}
+      onAddToList={() => addToList([editing])}
+      onRemoveDate={d => setItem(editing.id, i => ({ ...i, purchases: removeOne(i.purchases || [], d) }))} />}
 
     {/* Add single item overlay */}
     <Overlay open={showAdd} onClose={()=>setShowAdd(false)} title="Add to pantry">
       <div style={S.field}><label style={S.label}>Item name</label><input value={newName} onChange={e=>setNewName(e.target.value)} placeholder="e.g. Whole milk" autoFocus /></div>
       <div style={S.field}><label style={S.label}>Category</label>
-        <select value={newCat} onChange={e=>setNewCat(e.target.value)}>
+        <select value={newCat || guessCategory(newName)} onChange={e=>setNewCat(e.target.value)}>
           {CATEGORIES.map(c=><option key={c} value={c}>{c}</option>)}
         </select>
       </div>
@@ -2570,63 +2697,207 @@ function PantryTab({data, update, isDesktop}) {
 }
 
 // ======================== SHOPPING TAB ========================
+function ShopItemSheet({ item, onClose, onSave, onMove, onDelete }) {
+  const [name, setName] = useState(item.name);
+  const [qty, setQty] = useState(item.qty || '');
+  const [cat, setCat] = useState(CATEGORIES.includes(item.category) ? item.category : 'Other');
+  const extra = item.list === 'extras';
+  return (<Overlay open onClose={onClose} title="Edit item">
+    <div style={S.fieldRow}>
+      <div style={{...S.field,flex:3}}><label style={S.label}>Item</label><input value={name} onChange={e => setName(e.target.value)} /></div>
+      <div style={{...S.field,flex:1,minWidth:70}}><label style={S.label}>Qty</label><input value={qty} onChange={e => setQty(e.target.value)} /></div>
+    </div>
+    <div style={S.field}><label style={S.label}>Aisle</label>
+      <select value={cat} onChange={e => setCat(e.target.value)}>{CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}</select>
+    </div>
+    {item.fromRecipe && <p style={{...S.itemMeta,marginBottom:14}}>For {item.fromRecipe}</p>}
+    <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+      <Btn primary disabled={!name.trim()} onClick={() => onSave({ name: name.trim(), qty: qty.trim(), category: cat })}>Save</Btn>
+      <Btn secondary onClick={onMove}>{extra ? 'Move to main shop' : 'Move to Extras'}</Btn>
+      <Btn danger style={{marginLeft:'auto'}} onClick={onDelete}>Delete</Btn>
+    </div>
+  </Overlay>);
+}
+
 function ShoppingTab({data, update, isDesktop}) {
-  const {shopping} = data;
+  const {shopping, inventory} = data;
   const [newName, setNewName] = useState('');
   const [newQty, setNewQty] = useState('');
+  const [which, setWhich] = useState('main');
+  const [editId, setEditId] = useState(null);
+  const [moreSugg, setMoreSugg] = useState(false);
+  const [flash, setFlash] = useFlash();
+  const [hidden, setHidden] = useState(() => { try { return JSON.parse(localStorage.getItem('kitchen_shop_hidden')) || {}; } catch(e) { return {}; } });
 
+  const extras = which === 'extras';
+  const items = useMemo(() => shopping.filter(i => !isHist(i)), [shopping]);
+  const inView = i => (i.list === 'extras') === extras;
+  const mine = items.filter(inView);
+  const toBuy = { main: items.filter(i => i.list !== 'extras' && !i.checked).length, extras: items.filter(i => i.list === 'extras' && !i.checked).length };
   const grouped = useMemo(() => {
-    const unchecked = shopping.filter(i=>!i.checked);
-    const checked = shopping.filter(i=>i.checked);
     const groups = {};
-    unchecked.forEach(i => { const c=i.category||'Other'; if(!groups[c]) groups[c]=[]; groups[c].push(i); });
-    return {groups, checked};
-  }, [shopping]);
+    mine.filter(i => !i.checked).forEach(i => { const c = CATEGORIES.includes(i.category) ? i.category : 'Other'; (groups[c] = groups[c] || []).push(i); });
+    return { groups, checked: mine.filter(i => i.checked) };
+  }, [shopping, which]);
+  const cands = useMemo(() => shopCandidates(shopping, inventory), [shopping, inventory]);
+  const suggestions = useMemo(() => dueSuggestions(cands, shopping).filter(s => hidden[s.key] !== s.last), [cands, shopping, hidden]);
+  const q = newName.trim().toLowerCase();
+  const openKeys = new Set(mine.filter(i => !i.checked).map(i => ingKey(i.name)));
+  const matches = q ? cands.filter(c => kwMatch(c.name.toLowerCase(), q) && !openKeys.has(c.key) && c.name.toLowerCase() !== q).slice(0, 5) : [];
 
+  function addNamed(name, qty, category) {
+    const key = ingKey(name);
+    if (openKeys.has(key)) { setFlash({ msg: `${mine.find(i => !i.checked && ingKey(i.name) === key)?.name || name} is already on the list` }); return false; }
+    const known = cands.find(c => c.key === key);
+    const cat = category || (known && known.category !== 'Other' ? known.category : guessCategory(name));
+    update('shopping', list => [...list, { id:genId(), name, qty: qty || '', category: cat, checked:false, addedAt:new Date().toISOString(), ...(extras && { list:'extras' }) }]);
+    return true;
+  }
   function addItem(e) {
     e?.preventDefault?.();
     if(!newName.trim()) return;
-    update('shopping', list => [...list, {id:genId(),name:newName.trim(),qty:newQty.trim()||'1',category:'Other',checked:false,addedAt:new Date().toISOString()}]);
-    setNewName(''); setNewQty('');
+    if (addNamed(newName.trim(), newQty.trim())) { setNewName(''); setNewQty(''); }
   }
+  function pick(c) { addNamed(c.name, newQty.trim(), c.category); setNewName(''); setNewQty(''); }
 
   function toggleCheck(item) {
-    update('shopping', list => list.map(i=>i.id===item.id?{...i,checked:!i.checked}:i));
+    const date = localDate(), key = ingKey(item.name);
+    if (!item.checked) {
+      // Remember it was bought today, for suggestions and the pantry's restock tracking
+      const h = shopping.find(i => i.id === 'hist:' + key);
+      const addH = !!key && !(h?.bought || []).includes(date);
+      const pantryIds = inventory.filter(p => ingKey(p.name) === key && !(p.purchases || []).includes(date)).map(p => p.id);
+      update('shopping', list => {
+        const l = list.map(i => i.id === item.id ? { ...i, checked:true, boughtOn:date, noted:{ h:addH, p:pantryIds } } : i);
+        return addH ? noteBought(l, item.name, item.category, date, true) : l;
+      });
+      if (pantryIds.length) update('inventory', inv => inv.map(p => pantryIds.includes(p.id) && !(p.purchases || []).includes(date) ? { ...p, purchases:[...(p.purchases || []), date] } : p));
+    } else {
+      const n = item.noted || {}, d = item.boughtOn;
+      update('shopping', list => {
+        const l = list.map(i => { if (i.id !== item.id) return i; const { boughtOn, noted, ...rest } = i; return { ...rest, checked:false }; });
+        return n.h && d ? noteBought(l, item.name, item.category, d, false) : l;
+      });
+      if (d && n.p?.length) update('inventory', inv => inv.map(p => n.p.includes(p.id) ? { ...p, purchases: removeOne(p.purchases || [], d) } : p));
+    }
   }
 
   function clearChecked() {
-    update('shopping', list => list.filter(i=>!i.checked));
+    update('shopping', list => list.filter(i => isHist(i) || !(i.checked && inView(i))));
+  }
+  // After the main shop: clear what you got, and move whatever's left to Extras
+  function finishShop() {
+    const done = new Set(mine.filter(i => i.checked).map(i => i.id)), left = new Set(mine.filter(i => !i.checked).map(i => i.id));
+    const removed = shopping.filter(i => done.has(i.id));
+    update('shopping', list => list.filter(i => !done.has(i.id)).map(i => left.has(i.id) ? { ...i, list:'extras' } : i));
+    setFlash({ msg: `Moved ${left.size} to Extras`, undo: () => update('shopping', list => [
+      ...list.map(i => { if (!left.has(i.id)) return i; const { list: _l, ...rest } = i; return rest; }),
+      ...removed.filter(r => !list.some(i => i.id === r.id))]) });
+  }
+  function setItem(id, fn) { update('shopping', list => list.map(i => i.id === id ? fn(i) : i)); }
+  function moveItem(item) {
+    const toExtras = item.list !== 'extras';
+    setItem(item.id, i => { const { list: _l, ...rest } = i; return toExtras ? { ...rest, list:'extras' } : rest; });
+    setEditId(null);
+    setFlash({ msg: `Moved ${item.name} to ${toExtras ? 'Extras' : 'the main shop'}` });
+  }
+  function hide(s) {
+    const next = { ...hidden, [s.key]: s.last };
+    setHidden(next); try { localStorage.setItem('kitchen_shop_hidden', JSON.stringify(next)); } catch(e) {}
+  }
+  function addSuggestions(list) {
+    const fresh = list.filter(s => !openKeys.has(s.key));
+    update('shopping', l => [...l, ...fresh.map(s => ({ id:genId(), name:s.name, qty:'', category:s.category, checked:false, addedAt:new Date().toISOString() }))]);
+    if (fresh.length > 1) setFlash({ msg: `Added ${fresh.length} items` });
   }
 
   const orderedCats = CATEGORIES.filter(c=>grouped.groups[c]);
+  const editing = editId && shopping.find(i => i.id === editId);
+  const shownSugg = moreSugg ? suggestions : suggestions.slice(0, 4);
+  const showFinish = !extras && grouped.checked.length > 0 && orderedCats.length > 0;
+  const narrow = isDesktop ? { maxWidth:640 } : {};
+  const segBtn = on => ({ flex:1, border:'none', borderRadius:9, padding:'8px 10px', fontFamily:'inherit', fontSize:'.85rem', fontWeight:600, cursor:'pointer',
+    background: on ? 'var(--surface)' : 'transparent', color: on ? 'var(--text)' : 'var(--text-muted)', boxShadow: on ? '0 1px 3px rgba(0,0,0,.1)' : 'none',
+    display:'flex', alignItems:'center', justifyContent:'center', gap:6 });
 
   return (<div>
-    <PageHead title="Shopping list" sub={shopping.length ? `${shopping.filter(i=>!i.checked).length} to buy` : null}>
+    <PageHead title="Shopping list" sub={toBuy.main || toBuy.extras ? `${toBuy.main} to buy${toBuy.extras ? ` · ${toBuy.extras} extra${toBuy.extras > 1 ? 's' : ''}` : ''}` : null}>
       {grouped.checked.length>0 && <Btn secondary sm onClick={clearChecked}>Clear done</Btn>}
     </PageHead>
 
-    <form onSubmit={addItem} style={{display:'flex',gap:8,marginBottom:16,maxWidth:isDesktop?500:undefined}}>
-      <input style={{flex:3}} placeholder="Add item…" value={newName} onChange={e=>setNewName(e.target.value)} />
-      <input style={{flex:1,minWidth:60}} placeholder="Qty" value={newQty} onChange={e=>setNewQty(e.target.value)} />
+    <div role="tablist" aria-label="Which list" style={{display:'flex',background:'var(--border)',borderRadius:12,padding:3,marginBottom:14,...(isDesktop&&{maxWidth:360})}}>
+      {[['main', 'Main shop'], ['extras', 'Extras']].map(([k, l]) => (
+        <button key={k} role="tab" aria-selected={which === k} style={segBtn(which === k)} onClick={() => { setWhich(k); setEditId(null); }}>
+          {l}{toBuy[k] > 0 && <span style={{fontSize:'.72rem',fontWeight:700,borderRadius:999,padding:'1px 7px',background:which===k?'var(--accent-bg)':'var(--surface)',color:'var(--accent)'}}>{toBuy[k]}</span>}
+        </button>
+      ))}
+    </div>
+
+    <form onSubmit={addItem} style={{display:'flex',gap:8,marginBottom:matches.length?8:16,...narrow}}>
+      <input style={{flex:3}} placeholder={extras ? 'Add an extra…' : 'Add item…'} value={newName} onChange={e=>setNewName(e.target.value)} aria-label="Item" />
+      <input style={{flex:1,minWidth:60}} placeholder="Qty" value={newQty} onChange={e=>setNewQty(e.target.value)} aria-label="Quantity" />
       <Btn primary type="submit" disabled={!newName.trim()} aria-label="Add item">{Icon.plus}</Btn>
     </form>
+    {matches.length > 0 && (
+      <div style={{display:'flex',gap:6,flexWrap:'wrap',alignItems:'center',marginBottom:16,...narrow}}>
+        <span style={{fontSize:'.75rem',color:'var(--text-muted)'}}>Bought before:</span>
+        {matches.map(c => <button key={c.key} style={S.chip} onClick={() => pick(c)}><CatDot cat={c.category} /> {c.name}</button>)}
+      </div>
+    )}
 
-    {shopping.length===0 ? (
-      <EmptyState icon={Icon.cartLg} title="Nothing on the list" msg="Add things above, or use “Shop for this week” on the Plan tab to add everything your planned meals need." />
+    {extras && (
+      <p style={{fontSize:'.82rem',color:'var(--text-muted)',margin:'-4px 0 14px',lineHeight:1.5,...narrow}}>
+        Bits you couldn't get in the main shop, to pick up somewhere else this week.
+      </p>
+    )}
+
+    {showFinish && (
+      <div style={{...S.card,display:'flex',alignItems:'center',gap:12,background:'var(--accent-bg)',borderColor:'transparent',...narrow}}>
+        <div style={{flex:1,minWidth:0}}>
+          <div style={{fontWeight:600,fontSize:'.88rem'}}>Couldn't get everything?</div>
+          <div style={S.itemMeta}>Clear what you got and move the {toBuy.main} left to Extras.</div>
+        </div>
+        <Btn primary sm onClick={finishShop}>Finish shop</Btn>
+      </div>
+    )}
+
+    {!extras && suggestions.length > 0 && (
+      <div style={{...S.card,padding:'12px 14px 6px',marginBottom:16,...narrow}} aria-label="Suggestions">
+        <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,marginBottom:2}}>
+          <div style={{...groupHead,marginBottom:0,color:'var(--accent)'}}>{Icon.sparkles} Usually bought around now</div>
+          {suggestions.length > 1 && <button style={{...S.btnGhost,color:'var(--accent)',fontWeight:600,padding:'4px 0'}} onClick={() => addSuggestions(suggestions)}>Add all {suggestions.length}</button>}
+        </div>
+        {shownSugg.map(s => (
+          <div key={s.key} style={{display:'flex',alignItems:'center',gap:10,padding:'8px 0',borderTop:'1px solid var(--border)'}}>
+            <CatDot cat={s.category} />
+            <div style={{flex:1,minWidth:0}}>
+              <div style={S.itemName}>{s.name}</div>
+              <div style={S.itemMeta}>{everyText(s.avgDays)} · last bought {relDate(s.last).toLowerCase()}</div>
+            </div>
+            <button aria-label={`Add ${s.name}`} style={{...roundBtn,background:'var(--accent-bg)',color:'var(--accent)'}} onClick={() => addSuggestions([s])}>{Icon.plus}</button>
+            <button aria-label={`Not this time: ${s.name}`} title="Not this time" style={{...roundBtn,background:'none',color:'var(--text-muted)'}} onClick={() => hide(s)}>{Icon.xSm}</button>
+          </div>
+        ))}
+        {suggestions.length > 4 && <button style={{...S.btnGhost,padding:'6px 0'}} onClick={() => setMoreSugg(!moreSugg)}>{moreSugg ? 'Show fewer' : `Show ${suggestions.length - 4} more`}</button>}
+      </div>
+    )}
+
+    {mine.length===0 ? (
+      extras
+        ? <EmptyState icon={Icon.cartLg} title="No extras" msg="After the main shop, tap “Finish shop” and anything you couldn't get moves here. You can also add things straight to this list." />
+        : <EmptyState icon={Icon.cartLg} title="Nothing on the list" msg="Add things above, or use “Shop for this week” on the Plan tab to add everything your planned meals need." />
     ) : (<>
       <div style={isDesktop ? {display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(300px,1fr))',gap:16} : {}}>
         {orderedCats.map(cat => (
           <div key={cat} style={{marginBottom:isDesktop?0:16}}>
-            <div style={{fontSize:'.72rem',fontWeight:700,textTransform:'uppercase',letterSpacing:'.06em',color:'var(--text-muted)',marginBottom:6,display:'flex',alignItems:'center',gap:6}}>
-              <CatDot cat={cat} /> {cat}
-            </div>
+            <div style={groupHead}><CatDot cat={cat} /> {cat}</div>
             {grouped.groups[cat].map(item => (
               <div key={item.id} style={S.checkRow}>
-                <button style={{...S.checkbox,...(item.checked&&S.checkboxOn)}} onClick={()=>toggleCheck(item)}>{item.checked&&Icon.check}</button>
-                <div style={{flex:1,minWidth:0}}>
-                  <div style={{...S.itemName,...(item.checked&&{textDecoration:'line-through',color:'var(--text-muted)'})}}>{item.name}</div>
-                  {item.fromRecipe && <div style={S.itemMeta}>From {item.fromRecipe}</div>}
-                </div>
+                <button style={S.checkbox} aria-label={`Got ${item.name}`} onClick={()=>toggleCheck(item)} />
+                <button style={rowTextBtn} aria-label={`Edit ${item.name}`} onClick={() => setEditId(item.id)}>
+                  <div style={S.itemName}>{item.name}</div>
+                  {item.fromRecipe && <div style={S.itemMeta}>For {item.fromRecipe}</div>}
+                </button>
                 <span style={{color:'var(--text-muted)',fontSize:'.82rem',fontVariantNumeric:'tabular-nums',flexShrink:0}}>{item.qty}</span>
               </div>
             ))}
@@ -2636,10 +2907,10 @@ function ShoppingTab({data, update, isDesktop}) {
 
       {grouped.checked.length>0 && (
         <div style={{marginBottom:16,marginTop:isDesktop?16:0}}>
-          <div style={{fontSize:'.72rem',fontWeight:700,textTransform:'uppercase',letterSpacing:'.06em',color:'var(--text-muted)',marginBottom:6,opacity:.6}}>Done</div>
+          <div style={{...groupHead,opacity:.6}}>Got</div>
           {grouped.checked.map(item => (
             <div key={item.id} style={S.checkRow}>
-              <button style={{...S.checkbox,...S.checkboxOn}} onClick={()=>toggleCheck(item)}>{Icon.check}</button>
+              <button style={{...S.checkbox,...S.checkboxOn}} aria-label={`Not got ${item.name}`} onClick={()=>toggleCheck(item)}>{Icon.check}</button>
               <div style={{flex:1,minWidth:0}}>
                 <div style={{...S.itemName,textDecoration:'line-through',color:'var(--text-muted)'}}>{item.name}</div>
               </div>
@@ -2649,6 +2920,13 @@ function ShoppingTab({data, update, isDesktop}) {
         </div>
       )}
     </>)}
+
+    <Toast flash={flash} onUndo={() => { flash?.undo?.(); setFlash(null); }} />
+
+    {editing && <ShopItemSheet key={editing.id} item={editing} onClose={() => setEditId(null)}
+      onSave={v => { setItem(editing.id, i => ({ ...i, ...v })); setEditId(null); }}
+      onMove={() => moveItem(editing)}
+      onDelete={() => { update('shopping', list => list.filter(i => i.id !== editing.id)); setEditId(null); }} />}
   </div>);
 }
 
@@ -2992,7 +3270,8 @@ function SidebarGlance({ data, setTab }) {
     const text = cellLabels(v, recipeMap, true).join(' + ');
     return { label: i === 0 ? 'Tonight' : i === 1 ? 'Tomorrow' : DAY_FULL[DAYS.indexOf(day)], text, recipe: r };
   });
-  const toBuy = data.shopping.filter(i => !i.checked).length;
+  const toBuy = data.shopping.filter(i => !i.checked && i.list !== 'extras').length;
+  const extras = data.shopping.filter(i => !i.checked && i.list === 'extras').length;
   const head = { fontSize:'.68rem', fontWeight:700, textTransform:'uppercase', letterSpacing:'.07em', color:'var(--text-muted)', padding:'0 10px', margin:'0 0 6px' };
   const rowBtn = { display:'flex', alignItems:'center', gap:10, width:'100%', padding:'7px 10px', border:'none', background:'transparent', borderRadius:10, cursor:'pointer', textAlign:'left', fontFamily:'inherit', color:'var(--text)' };
   return (<div style={{padding:'18px 8px 8px',borderTop:'1px solid var(--border)',margin:'14px 10px 0'}}>
@@ -3010,7 +3289,8 @@ function SidebarGlance({ data, setTab }) {
     <div style={{...head,marginTop:16}}>Shopping</div>
     <button className="side-row" style={rowBtn} onClick={() => setTab('list')}>
       <span style={{width:30,height:30,borderRadius:8,background:'var(--accent-bg)',color:'var(--accent)',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>{Icon.cart}</span>
-      <span style={{fontSize:'.84rem',fontWeight:500}}>{toBuy ? `${toBuy} thing${toBuy > 1 ? 's' : ''} to buy` : 'List is empty'}</span>
+      <span style={{fontSize:'.84rem',fontWeight:500}}><span style={{display:'block'}}>{toBuy ? `${toBuy} thing${toBuy > 1 ? 's' : ''} to buy` : 'List is empty'}</span>
+        {extras > 0 && <span style={{display:'block',fontSize:'.72rem',color:'var(--text-muted)',fontWeight:400}}>+ {extras} extra{extras > 1 ? 's' : ''}</span>}</span>
     </button>
   </div>);
 }

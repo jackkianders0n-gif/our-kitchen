@@ -71,10 +71,16 @@ export function addItems(list: Item[], text: string, now = new Date()) {
   return { list: added.length ? next : list, reply };
 }
 export function listReply(list: Item[]) {
-  const names = list.filter(i => !i.checked).map(i => String(i.name || '').trim()).filter(Boolean);
-  if (!names.length) return 'The shopping list is empty.';
-  const shown = names.slice(0, 25).map(lc);
-  return `There ${names.length === 1 ? 'is 1 thing' : `are ${names.length} things`} on the shopping list: ${joinWords(shown)}${names.length > 25 ? ', and more' : ''}.`;
+  const open = list.filter(i => !i.checked && !i.hist);
+  const names = (l: Item[]) => l.map(i => String(i.name || '').trim()).filter(Boolean);
+  const main = names(open.filter(i => i.list !== 'extras')), extras = names(open.filter(i => i.list === 'extras'));
+  if (!main.length && !extras.length) return 'The shopping list is empty.';
+  const say = (a: string[]) => joinWords(a.slice(0, 25).map(lc)) + (a.length > 25 ? ', and more' : '');
+  const parts: string[] = [];
+  if (main.length) parts.push(`There ${main.length === 1 ? 'is 1 thing' : `are ${main.length} things`} on the shopping list: ${say(main)}.`);
+  else parts.push('The main shopping list is empty.');
+  if (extras.length) parts.push(`${main.length ? 'And on' : 'On'} the extras list: ${say(extras)}.`);
+  return parts.join(' ');
 }
 
 // Today's date and day in the household's time zone
