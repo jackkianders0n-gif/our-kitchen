@@ -77,7 +77,7 @@ const {useState,useEffect,useCallback,useMemo,useRef,createContext,useContext} =
 // ======================== CONFIG ========================
 const SUPABASE_URL = 'https://wvedhcuebfdfkhfvphlb.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_bkeGnvruQEz3MsVDZiJ03g_bhXXDjgC';
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.5.0';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, storageKey: 'kitchen-auth' }
 });
@@ -267,7 +267,7 @@ const S = {
   planTable: { display:'grid',gridTemplateColumns:'80px repeat(7,1fr)',gap:1,background:'var(--border)',borderRadius:14,overflow:'hidden',marginBottom:16 },
   planHeader: { background:'var(--surface)',padding:'10px 8px',fontWeight:700,fontSize:'.72rem',textTransform:'uppercase',letterSpacing:'.05em',color:'var(--text-muted)',textAlign:'center' },
   planMealLabel: { background:'var(--surface)',padding:'12px 8px',fontWeight:600,fontSize:'.78rem',color:'var(--text-muted)',display:'flex',alignItems:'center',justifyContent:'center' },
-  planTableCell: { background:'var(--surface)',padding:'10px 8px',cursor:'pointer',minHeight:56,display:'flex',alignItems:'center',justifyContent:'center',textAlign:'center',transition:'background .15s' },
+  planTableCell: { background:'var(--surface)',padding:'10px 8px',cursor:'pointer',minHeight:56,display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',minWidth:0,textAlign:'center',transition:'background .15s' },
 };
 
 // ======================== SVG ICONS ========================
@@ -310,6 +310,10 @@ Object.assign(Icon, {
   logout: svgI(<><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></>, 16),
   refresh: svgI(<><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></>, 14),
   check2: svgI(<path d="M20 6 9 17l-5-5"/>, 14),
+  calendar: svgI(<><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/></>, 12),
+  calendarLg: svgI(<><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/></>, 16),
+  mic: svgI(<><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v1a7 7 0 0 1-14 0v-1"/><path d="M12 18v4"/></>, 16),
+  copy: svgI(<><rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></>, 14),
 });
 const StarIcon = ({ size = 14, filled = true }) => <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" style={{flexShrink:0}}><path d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9z" fill={filled ? '#E0A030' : 'none'} stroke={filled ? '#E0A030' : 'currentColor'} strokeWidth="1.6" strokeLinejoin="round"/></svg>;
 const Rating = ({ value }) => value > 0 ? <span style={{display:'inline-flex',alignItems:'center',gap:3,color:'var(--text)',fontWeight:600}}><StarIcon size={12} />{value}</span> : null;
@@ -402,7 +406,140 @@ function applyTheme(t) {
   try { if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme; } catch(e) {}
 }
 applyTheme((() => { try { return localStorage.getItem('kitchen_theme'); } catch(e) { return null; } })());
-function SettingsSheet({ open, onClose, session, sync, syncNow }) {
+const SETTINGS_SQL = 'alter table public.user_data add column if not exists kitchen_settings jsonb;';
+function CopyField({ value, label }) {
+  const [done, setDone] = useState(false);
+  async function copy() {
+    try { await navigator.clipboard.writeText(value); }
+    catch(e) { const t = document.createElement('textarea'); t.value = value; document.body.appendChild(t); t.select(); try { document.execCommand('copy'); } catch(_) {} t.remove(); }
+    setDone(true); setTimeout(() => setDone(false), 1500);
+  }
+  return (<div style={{display:'flex',gap:6,alignItems:'center',margin:'6px 0 8px'}}>
+    <code style={{flex:1,minWidth:0,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',fontSize:'.76rem',background:'var(--bg)',border:'1px solid var(--border)',borderRadius:8,padding:'7px 9px'}}>{value}</code>
+    <Btn secondary sm onClick={copy} aria-label={'Copy ' + (label || '')}>{done ? Icon.check2 : Icon.copy} {done ? 'Copied' : 'Copy'}</Btn>
+  </div>);
+}
+const helpText = { fontSize:'.82rem', color:'var(--text-muted)', lineHeight:1.5, margin:'0 0 10px' };
+const stepList = { fontSize:'.84rem', lineHeight:1.5, paddingLeft:20, margin:'0 0 10px' };
+function SettingsColumnNote() {
+  return (<div style={{...S.card,background:'var(--warning-bg, var(--accent-bg))',borderColor:'transparent',padding:'12px 14px',marginBottom:12}}>
+    <div style={{...S.itemName,marginBottom:4}}>One more step in Supabase</div>
+    <p style={{...helpText,margin:0}}>To share calendars between your phones and use Siri, the database needs one more column. In the Supabase dashboard, open <b>SQL Editor</b>, run this, then close and reopen the app:</p>
+    <CopyField value={SETTINGS_SQL} label="SQL" />
+  </div>);
+}
+function CalendarSettings({ settings, update, settingsOk }) {
+  const cals = settings?.calendars || [];
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState(''), [url, setUrl] = useState('');
+  const [busy, setBusy] = useState(false), [msg, setMsg] = useState(null);
+  async function add(e) {
+    e.preventDefault();
+    const link = url.trim();
+    if (!/^(webcals?|https?):\/\/\S+$/i.test(link)) { setMsg({ ok:false, text:"That doesn't look like a calendar link. It should start with webcal:// or https://" }); return; }
+    setBusy(true); setMsg(null);
+    const cal = { id: genId(), name: name.trim(), url: link };
+    try {
+      const from = new Date(), to = new Date(); to.setDate(to.getDate() + 13);
+      const res = (await fetchCalendars([cal], localDate(from), localDate(to)))[cal.id];
+      if (!res || res.error) throw new Error(res?.error || 'Something went wrong.');
+      update('settings', st => ({ ...(st || {}), calendars: [...((st || {}).calendars || []), cal] }));
+      const n = res.events.length;
+      setMsg({ ok:true, text: `Added. ${n ? `${n} event${n > 1 ? 's' : ''} in the next two weeks.` : 'No events in the next two weeks.'}` });
+      setAdding(false); setName(''); setUrl('');
+    } catch(err) { setMsg({ ok:false, text: err.message }); }
+    setBusy(false);
+  }
+  function remove(c) {
+    if (!confirm(`Remove ${c.name ? c.name + "'s calendar" : 'this calendar'}?`)) return;
+    update('settings', st => ({ ...(st || {}), calendars: ((st || {}).calendars || []).filter(x => x.id !== c.id) }));
+    setMsg(null);
+  }
+  return (<div>
+    <p style={helpText}>See who's busy in the evening on the meal plan. Nights out are skipped when filling dinners, and busy nights get quicker recipes.</p>
+    {cals.map(c => (
+      <div key={c.id} style={{...S.itemRow,padding:'10px 0'}}>
+        <span style={{width:32,height:32,borderRadius:8,background:'var(--accent-bg)',color:'var(--accent)',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>{Icon.calendarLg}</span>
+        <div style={{flex:1,minWidth:0}}>
+          <div style={S.itemName}>{c.name || 'Calendar'}</div>
+          <div style={{...S.itemMeta,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{c.url.replace(/^\w+:\/\//, '')}</div>
+        </div>
+        <Btn ghost sm onClick={() => remove(c)} aria-label={`Remove ${c.name || 'calendar'}`}>{Icon.x}</Btn>
+      </div>
+    ))}
+    {msg && <div role="status" style={{fontSize:'.82rem',margin:'8px 0',padding:'8px 12px',borderRadius:10,background:msg.ok?'var(--success-bg)':'var(--danger-bg)',color:msg.ok?'var(--success)':'var(--danger)'}}>{msg.text}</div>}
+    {!settingsOk && cals.length > 0 && <p style={helpText}>Saved on this phone only for now.</p>}
+    {adding ? (
+      <form onSubmit={add} style={{marginTop:8}}>
+        <div style={S.field}><label style={S.label}>Whose calendar?</label><input value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Jakey" maxLength={30} /></div>
+        <div style={S.field}><label style={S.label}>Calendar link</label><input value={url} onChange={e => setUrl(e.target.value)} placeholder="webcal://p…-caldav.icloud.com/published/…" autoCapitalize="off" autoCorrect="off" spellCheck={false} /></div>
+        <div style={{...S.card,padding:'12px 14px',marginBottom:12}}>
+          <div style={{...S.itemName,marginBottom:6}}>Getting the link on an iPhone</div>
+          <ol style={stepList}>
+            <li>Open the <b>Calendar</b> app and tap <b>Calendars</b> at the bottom.</li>
+            <li>Tap <b>ⓘ</b> next to the calendar.</li>
+            <li>Turn on <b>Public Calendar</b>, tap <b>Share Link…</b>, then <b>Copy</b>.</li>
+            <li>Paste it above.</li>
+          </ol>
+          <p style={{...helpText,margin:0}}>Anyone who has a public calendar link can see that calendar's events, so only share it here. To stop sharing, turn Public Calendar off. Google and Outlook calendars work too: use their secret iCal (.ics) address.</p>
+        </div>
+        <div style={{display:'flex',gap:8}}>
+          <Btn primary sm disabled={busy || !url.trim()}>{busy ? 'Checking…' : 'Add calendar'}</Btn>
+          <Btn secondary sm type="button" onClick={() => { setAdding(false); setMsg(null); }}>Cancel</Btn>
+        </div>
+      </form>
+    ) : <Btn secondary sm onClick={() => { setAdding(true); setMsg(null); }}>{Icon.plus} Add a calendar</Btn>}
+  </div>);
+}
+function SiriSettings({ settings, update, settingsOk }) {
+  const key = settings?.shortcutKey;
+  const url = SUPABASE_URL + '/functions/v1/kitchen-shortcut';
+  const [test, setTest] = useState(null);
+  function newKey() {
+    if (key && !confirm('Make a new key? Shortcuts using the old one will stop working until you paste in the new key.')) return;
+    const b = crypto.getRandomValues(new Uint8Array(24));
+    const k = btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    let tz = 'Europe/London'; try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || tz; } catch(e) {}
+    update('settings', st => ({ ...(st || {}), shortcutKey: k, tz }));
+    setTest(null);
+  }
+  async function runTest() {
+    setTest({ text: 'Testing…' });
+    try {
+      const r = await fetch(url, { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ key, action:'list' }) });
+      const t = await r.text();
+      if (r.status === 404) throw new Error();
+      setTest({ ok: !/isn't recognised|needs the key|isn't available/.test(t), text: /isn't recognised/.test(t) ? 'The key hasn’t reached the server yet. Wait a few seconds and try again.' : 'Working. Siri would say: “' + t + '”' });
+    } catch(e) { setTest({ ok:false, text:"Couldn't reach the Siri function. It needs deploying in Supabase first (see the README)." }); }
+  }
+  if (!settingsOk) return <p style={helpText}>Add to the shopping list by talking to Siri. This needs the extra column above.</p>;
+  if (!key) return (<div>
+    <p style={helpText}>Add to the shopping list by talking to Siri: “Hey Siri, kitchen list”, then “milk, eggs and bread”. You can also ask what's on the list, or what's for dinner tonight.</p>
+    <Btn secondary sm onClick={newKey}>{Icon.mic} Set up Siri</Btn>
+  </div>);
+  return (<div>
+    <p style={helpText}>Make this Shortcut once on each of your phones. It takes about two minutes.</p>
+    <ol style={stepList}>
+      <li>Open the <b>Shortcuts</b> app and tap <b>+</b>.</li>
+      <li>Add the action <b>Dictate Text</b>.</li>
+      <li>Add <b>Get Contents of URL</b> and paste this in as the URL:<CopyField value={url} label="link" /></li>
+      <li>Tap the arrow on that action to see more. Set <b>Method</b> to <b>POST</b>. Under <b>Request Body</b> (JSON), add two <b>Text</b> fields:
+        <ul style={{paddingLeft:18,margin:'4px 0'}}>
+          <li>named <code>key</code>, with this value:<CopyField value={key} label="key" /></li>
+          <li>named <code>add</code>, with the value <b>Dictated Text</b> (pick it from the variables above the keyboard).</li>
+        </ul></li>
+      <li>Add <b>Show Result</b>, so Siri reads out the reply.</li>
+      <li>Name the Shortcut <b>Kitchen list</b>.</li>
+    </ol>
+    <p style={helpText}>Then say “Hey Siri, kitchen list” and say what you need, with “and” between items. For “What's on the list?”, make a second Shortcut the same way but without Dictate Text, and with a field named <code>action</code> set to <code>list</code> instead of <code>add</code>. Use <code>tonight</code> for what's for dinner.</p>
+    {test && <div role="status" style={{fontSize:'.82rem',margin:'8px 0',padding:'8px 12px',borderRadius:10,background:test.ok?'var(--success-bg)':test.ok===false?'var(--danger-bg)':'var(--bg)',color:test.ok?'var(--success)':test.ok===false?'var(--danger)':'var(--text-muted)'}}>{test.text}</div>}
+    <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+      <Btn secondary sm onClick={runTest}>Test it</Btn>
+      <Btn ghost sm onClick={newKey}>Make a new key</Btn>
+    </div>
+  </div>);
+}
+function SettingsSheet({ open, onClose, session, sync, syncNow, data, update, settingsOk }) {
   const [theme, setTheme] = useState(() => { try { return localStorage.getItem('kitchen_theme') || 'auto'; } catch(e) { return 'auto'; } });
   function pickTheme(t) { setTheme(t); try { t === 'auto' ? localStorage.removeItem('kitchen_theme') : localStorage.setItem('kitchen_theme', t); } catch(e) {} applyTheme(t); }
   const syncText = { synced:'Up to date', syncing:'Syncing…', offline:"Offline: changes are saved on this phone and will sync when you're back online" }[sync];
@@ -420,6 +557,11 @@ function SettingsSheet({ open, onClose, session, sync, syncNow }) {
         <div style={S.itemName}>Appearance</div>
         <Segmented value={theme} onChange={pickTheme} options={[['auto','Auto'],['light','Light'],['dark','Dark']]} />
       </div>
+      <div style={{...S.sectionTitle,marginTop:22}}>Calendars</div>
+      {!settingsOk && <SettingsColumnNote />}
+      <CalendarSettings settings={data?.settings} update={update} settingsOk={settingsOk} />
+      <div style={{...S.sectionTitle,marginTop:22}}>Siri</div>
+      <SiriSettings settings={data?.settings} update={update} settingsOk={settingsOk} />
       <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginTop:18}}>
         <Btn danger sm onClick={() => sb.auth.signOut()}>{Icon.logout} Log out</Btn>
         <span style={{fontSize:'.75rem',color:'var(--text-muted)'}}>Our Kitchen v{APP_VERSION}</span>
@@ -439,9 +581,11 @@ function SettingsSheet({ open, onClose, session, sync, syncNow }) {
 // person's changes (server vs base), and the write only succeeds if nobody else saved
 // in between; otherwise it re-reads and merges again. So neither person's edits get lost.
 const LS_PREFIX = 'kitchen_';
-const DATA_KEYS = ['recipes','inventory','mealplans','shopping'];
-const DEFAULTS = { recipes:[], inventory:[], mealplans:{}, shopping:[] };
-const COLUMNS = DATA_KEYS.map(k => 'kitchen_'+k);
+const DATA_KEYS = ['recipes','inventory','mealplans','shopping','settings'];
+const DEFAULTS = { recipes:[], inventory:[], mealplans:{}, shopping:[], settings:{} };
+// kitchen_settings (calendars, Siri key) is a newer column; until it's added in Supabase,
+// settings stay on this phone and everything else syncs as before.
+const isMissingSettingsCol = e => !!e && (e.code === '42703' || e.code === 'PGRST204' || /kitchen_settings/.test(e.message || ''));
 
 const isPlainObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isPrim = v => v === null || typeof v !== 'object';
@@ -542,6 +686,10 @@ function useKitchenData(userId) {
   const baseRef = useRef(loadBase());
   const versionRef = useRef(lsGet('version'));
   const busyRef = useRef(false), againRef = useRef(false), timerRef = useRef(null);
+  const settingsColRef = useRef(true);
+  const [settingsOk, setSettingsOk] = useState(true);
+  const syncedKeys = () => DATA_KEYS.filter(k => k !== 'settings' || settingsColRef.current);
+  function noSettingsCol() { settingsColRef.current = false; setSettingsOk(false); }
 
   function setLocal(nd, dirty) {
     dataRef.current = nd; setData(nd); saveLocal(nd);
@@ -553,8 +701,11 @@ function useKitchenData(userId) {
   }
 
   async function fetchRemote() {
-    const { data:row, error } = await sb.from('user_data').select(COLUMNS.join(',')+',updated_at').eq('user_id', userId).maybeSingle();
+    const cols = syncedKeys().map(k => 'kitchen_'+k).join(',') + ',updated_at';
+    const { data:row, error } = await sb.from('user_data').select(cols).eq('user_id', userId).maybeSingle();
+    if (error && settingsColRef.current && isMissingSettingsCol(error)) { noSettingsCol(); return fetchRemote(); }
     if (error) throw error;
+    if (row && !settingsColRef.current) row.kitchen_settings = dataRef.current.settings; // local only
     return row ? { data: rowToData(row), version: row.updated_at } : null;
   }
 
@@ -572,7 +723,7 @@ function useKitchenData(userId) {
       const local = pickData(snapshot);
       const merged = remote ? mergeData(baseRef.current, local, remote.data) : local;
       const payload = { updated_at: new Date().toISOString() };
-      DATA_KEYS.forEach(k => payload['kitchen_'+k] = merged[k]);
+      syncedKeys().forEach(k => payload['kitchen_'+k] = merged[k]);
       let res;
       if (!remote) {
         res = await sb.from('user_data').insert({ user_id: userId, ...payload }).select('updated_at');
@@ -581,6 +732,7 @@ function useKitchenData(userId) {
         q = remote.version == null ? q.is('updated_at', null) : q.eq('updated_at', remote.version);
         res = await q.select('updated_at');
       }
+      if (res.error && settingsColRef.current && isMissingSettingsCol(res.error)) { noSettingsCol(); remote = await fetchRemote(); continue; }
       const ok = !res.error && res.data && res.data.length > 0;
       if (res.error && res.error.code !== '23505') throw res.error;
       if (!ok) { remote = await fetchRemote(); continue; } // someone else saved first: merge again
@@ -638,7 +790,7 @@ function useKitchenData(userId) {
     };
   }, [userId]);
 
-  return { data, update, sync, syncNow };
+  return { data, update, sync, syncNow, settingsOk };
 }
 
 // ======================== SHARED COMPONENTS ========================
@@ -733,7 +885,10 @@ function AuthScreen({onLogin}) {
 // ======================== SUGGESTIONS ========================
 const cellRecipeId = v => typeof v === 'string' && v !== '__OUT__' ? v : null;
 const cellLeftover = v => (v && typeof v === 'object' && v.leftover) ? v.leftover : null;
-const dayDate = (weekKey, day) => { const d = parseDate(weekKey); d.setDate(d.getDate() + DAYS.indexOf(day)); return d; };
+// Week keys come from fmtDate (UTC) of a local Saturday midnight, which in summer time is the
+// Friday's date, so a Friday key means the Saturday after it.
+const weekKeyDate = wk => { const d = parseDate(wk); if (d.getDay() === 5) d.setDate(d.getDate() + 1); return d; };
+const dayDate = (weekKey, day) => { const d = weekKeyDate(weekKey); d.setDate(d.getDate() + DAYS.indexOf(day)); return d; };
 
 // Every time each recipe has been on the plan: { recipeId: [{wk, day, meal, date}] }
 function planHistory(mealplans) {
@@ -751,7 +906,7 @@ function planHistory(mealplans) {
 
 // Rank recipes for one slot: favour ones you haven't had for a while, rate highly, usually
 // have at this meal, and that differ from the meals either side. Returns [{recipe, score, why}].
-function suggestFor({ recipes, history, weekKey, day, meal, cells, exclude = [], jitter = 0 }) {
+function suggestFor({ recipes, history, weekKey, day, meal, cells, exclude = [], jitter = 0, busy = false }) {
   const target = dayDate(weekKey, day), di = DAYS.indexOf(day), thisKey = `${day}-${meal}`;
   const byId = {}; recipes.forEach(r => byId[r.id] = r);
   const inWeek = new Set(Object.entries(cells).filter(([k]) => k !== thisKey).map(([, v]) => cellRecipeId(v)).filter(Boolean));
@@ -779,6 +934,11 @@ function suggestFor({ recipes, history, weekKey, day, meal, cells, exclude = [],
     if (occ.length >= 4) why.push('A regular');
     score += Math.min(occ.length, 8);
     score -= nearCats.filter(c => c === recipeMain(r)).length * 6;
+    if (busy) { // something on that evening: favour quick recipes
+      const mins = recipeMins(r);
+      if (mins && mins <= 30) { score += 15; why.unshift('Quick, for a busy evening'); }
+      else if (mins > 50) score -= 12;
+    }
     score += Math.random() * jitter;
     return { recipe: r, score, why: why.slice(0, 2).join(' · ') };
   }).sort((a, b) => b.score - a.score);
@@ -789,6 +949,97 @@ function weightedPick(list) {
   let x = Math.random() * total;
   for (let i = 0; i < list.length; i++) { x -= w[i]; if (x <= 0) return list[i]; }
   return list[list.length - 1];
+}
+
+// ======================== CALENDARS ========================
+// Evening plans from calendar links (e.g. an iCloud public calendar), read through the
+// calendar-events Supabase function and shown on the plan's dinner slots.
+const CAL_TTL = 20 * 60 * 1000;
+const EVENING = [17.5, 22]; // hours: what counts as "the evening" for dinner
+const OUT_RE = /\b(dinner|restaurant|eating out|eat out|meal out|takeaway|tea at|supper|date night|pub|bbq|barbecue|party|wedding|curry night)\b/i;
+const AWAY_RE = /\b(holiday|away|trip|abroad|vacation|hotel|festival)\b/i;
+function fmtTime(d) { const h = d.getHours(), m = d.getMinutes(); return `${h % 12 || 12}${m ? ':' + String(m).padStart(2, '0') : ''}${h < 12 ? 'am' : 'pm'}`; }
+function calCache() { try { return JSON.parse(lsGet('cal_cache')) || {}; } catch(e) { return {}; } }
+function fnError(error, res) {
+  const status = error?.context?.status;
+  if (status === 404 || /not found|not deployed|failed to send/i.test(error?.message || '')) return "The calendar function isn't set up in Supabase yet (see the README).";
+  return res?.error || error?.message || 'Something went wrong.';
+}
+async function fetchCalendars(calendars, from, to) {
+  const { data:res, error } = await sb.functions.invoke('calendar-events', { body: { calendars: calendars.map(({ id, url }) => ({ id, url })), from, to } });
+  if (error || !res?.results) throw new Error(fnError(error, res));
+  return res.results;
+}
+// Events for each day of a week, keyed by DAYS index: { evening:[], allDay:[], busy, out }
+function useWeekCalendar(calendars, weekStart) {
+  const cals = calendars || [];
+  const from = localDate(weekStart), end = new Date(weekStart); end.setDate(end.getDate() + 6);
+  const to = localDate(end);
+  const sig = cals.map(c => c.id + '|' + c.url).join(',');
+  const key = from + '#' + sig;
+  const [entry, setEntry] = useState(() => calCache()[key] || null);
+  const calsRef = useRef(cals); calsRef.current = cals;
+  useEffect(() => {
+    if (!sig) { setEntry(null); return; }
+    let alive = true;
+    setEntry(calCache()[key] || null);
+    async function load() {
+      const c = calCache()[key];
+      if (c && Date.now() - c.at < CAL_TTL) return;
+      try {
+        const results = await fetchCalendars(calsRef.current, from, to);
+        const all = { ...calCache(), [key]: { at: Date.now(), results } };
+        const keep = {}; Object.keys(all).sort((a, b) => all[b].at - all[a].at).slice(0, 8).forEach(k => keep[k] = all[k]);
+        lsSet('cal_cache', JSON.stringify(keep));
+        if (alive) setEntry(keep[key]);
+      } catch(e) {}
+    }
+    load();
+    const onVis = () => { if (document.visibilityState === 'visible') load(); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => { alive = false; document.removeEventListener('visibilitychange', onVis); };
+  }, [key]);
+  return useMemo(() => calendarDays(entry, cals, weekStart), [entry, sig, from]);
+}
+function calendarDays(entry, cals, weekStart) {
+  const days = DAYS.map(() => ({ evening: [], allDay: [], busy: false, out: false, calendars: cals.length }));
+  const names = {}; cals.forEach(c => names[c.id] = c.name || '');
+  for (const [id, r] of Object.entries(entry?.results || {})) {
+    if (!(id in names)) continue;
+    (r.events || []).forEach(e => {
+      for (let di = 0; di < 7; di++) {
+        const d0 = new Date(weekStart); d0.setDate(d0.getDate() + di); d0.setHours(0, 0, 0, 0);
+        const ev = { title: e.title || 'Busy', who: names[id] };
+        if (e.allDay) { const ds = localDate(d0); if (e.start <= ds && ds < e.end) days[di].allDay.push({ ...ev, label: ev.title }); continue; }
+        const s = new Date(e.start), en = new Date(Math.max(+new Date(e.end) || 0, +s + 60000));
+        const a = new Date(d0), b = new Date(d0);
+        a.setHours(Math.floor(EVENING[0]), (EVENING[0] % 1) * 60); b.setHours(EVENING[1]);
+        if (!(s < b && en > a)) continue;
+        const next = new Date(d0); next.setDate(next.getDate() + 1);
+        const label = s >= d0 ? `${fmtTime(s)} ${ev.title}` : en < next ? `${ev.title} until ${fmtTime(en)}` : ev.title;
+        days[di].evening.push({ ...ev, label, start: s, end: en });
+      }
+    });
+  }
+  days.forEach(d => {
+    d.evening.sort((x, y) => x.start - y.start);
+    d.busy = d.evening.length > 0;
+    d.out = d.evening.some(e => OUT_RE.test(e.title)) || d.allDay.some(e => AWAY_RE.test(e.title));
+  });
+  return days;
+}
+const calText = e => (e.who ? e.who + ': ' : '') + e.label;
+// One-line summary for a dinner slot. Names only when there's more than one calendar.
+function CalLine({ day, center }) {
+  if (!day || (!day.evening.length && !day.allDay.length)) return null;
+  const all = [...day.evening, ...day.allDay], main = all[0], more = all.length - 1;
+  const named = day.calendars > 1 && main.who;
+  return (<div title={all.map(calText).join('\n')}
+    style={{display:'flex',alignItems:'center',gap:4,marginTop:4,fontSize:'.72rem',fontWeight:500,minWidth:0,justifyContent:center?'center':'flex-start',
+      color: day.evening.length ? 'var(--accent)' : 'var(--text-muted)'}}>
+    {Icon.calendar}<span style={{overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{named ? calText(main) : main.label}</span>
+    {more > 0 && <span style={{flexShrink:0,opacity:.8}}>+{more}</span>}
+  </div>);
 }
 
 // ======================== SHOPPING FROM PLAN ========================
@@ -946,6 +1197,7 @@ function PlanTab({data, update, isDesktop, cook}) {
   const mealPrep = plan.mealPrep || null; // {recipeId, days: ['Mon','Wed','Fri']}
   const recipeMap = useMemo(() => { const m={}; recipes.forEach(r=>m[r.id]=r); return m; }, [recipes]);
   const history = useMemo(() => planHistory(mealplans), [mealplans]);
+  const cal = useWeekCalendar(data.settings?.calendars, weekStart);
   useEffect(() => { setUndo(null); }, [weekOffset]);
   useEffect(() => { if (!undo) return; const t = setTimeout(() => setUndo(null), 15000); return () => clearTimeout(t); }, [undo]);
 
@@ -1046,10 +1298,16 @@ function PlanTab({data, update, isDesktop, cook}) {
   // ---- Help choosing
   const todayIdx = weekOffset === 0 ? (new Date().getDay() + 1) % 7 : weekOffset < 0 ? 7 : 0;
   const emptyDinners = DAYS.filter((d, i) => i >= todayIdx && !cells[`${d}-Dinner`]);
+  // Nights the calendar says you're out (a dinner, a party, away) are left for you to decide
+  const fillable = emptyDinners.filter(d => !cal[DAYS.indexOf(d)].out);
   function fillDinners() {
     const working = {...cells}, filled = {}, picked = [];
-    emptyDinners.forEach(day => {
-      const [top] = suggestFor({ recipes, history, weekKey, day, meal:'Dinner', cells: working, exclude: picked, jitter: 10 });
+    const skipped = emptyDinners.filter(d => cal[DAYS.indexOf(d)].out).map(d => {
+      const c = cal[DAYS.indexOf(d)], e = c.evening.find(x => OUT_RE.test(x.title)) || c.allDay.find(x => AWAY_RE.test(x.title));
+      return { day: d, what: e?.title };
+    });
+    fillable.forEach(day => {
+      const [top] = suggestFor({ recipes, history, weekKey, day, meal:'Dinner', cells: working, exclude: picked, jitter: 10, busy: cal[DAYS.indexOf(day)].busy });
       if (!top) return;
       working[`${day}-Dinner`] = filled[`${day}-Dinner`] = top.recipe.id; picked.push(top.recipe.id);
     });
@@ -1057,7 +1315,7 @@ function PlanTab({data, update, isDesktop, cook}) {
     const prevPlanned = {}; picked.forEach(id => prevPlanned[id] = recipeMap[id]?.lastPlanned || null);
     setCells(c => { const n = {...c}; Object.entries(filled).forEach(([k, id]) => { if (!n[k]) n[k] = id; }); return n; });
     markPlanned(picked);
-    setUndo({ weekKey, filled, prevPlanned });
+    setUndo({ weekKey, filled, prevPlanned, skipped });
   }
   function undoFill() {
     if (!undo || undo.weekKey !== weekKey) return;
@@ -1092,16 +1350,18 @@ function PlanTab({data, update, isDesktop, cook}) {
 
   function PlanActions() {
     if (weekOffset < 0) return null;
-    const showFill = emptyDinners.length > 0 && recipes.length > 1, showUndo = undo && undo.weekKey === weekKey;
+    const showFill = fillable.length > 0 && recipes.length > 1, showUndo = undo && undo.weekKey === weekKey;
     const showList = Object.values(cells).some(v => cellRecipeId(v) && recipeMap[v]);
     if (!showFill && !showUndo && !showList && !flash) return null;
     return (<div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center',marginBottom:16}}>
-      {showFill && <Btn secondary sm onClick={fillDinners}>{Icon.sparkles} Fill {emptyDinners.length} empty dinner{emptyDinners.length>1?'s':''}</Btn>}
+      {showFill && <Btn secondary sm onClick={fillDinners}>{Icon.sparkles} Fill {fillable.length} empty dinner{fillable.length>1?'s':''}</Btn>}
       {showList && <Btn secondary sm onClick={()=>setShowShop(true)}>{Icon.cart} Shop for this week</Btn>}
       {flash && <div role="status" style={{...S.badge,background:'var(--success-bg)',color:'var(--success)',padding:'6px 10px'}}>{Icon.check2} {flash}</div>}
       {showUndo && <div style={{...S.badge,background:'var(--surface)',border:'1px solid var(--border)',color:'var(--text)',padding:'4px 4px 4px 10px',gap:8,fontWeight:500}}>
         Filled {Object.keys(undo.filled).length} — tap any to change
         <button style={{...chipBtn,fontSize:'.78rem'}} onClick={undoFill}>Undo</button></div>}
+      {showUndo && undo.skipped?.length > 0 && <div style={{fontSize:'.78rem',color:'var(--text-muted)',width:'100%'}}>
+        Left {undo.skipped.map(x => DAY_FULL[DAYS.indexOf(x.day)] + (x.what ? ` (${x.what})` : '')).join(', ')} free, as you've got plans.</div>}
     </div>);
   }
 
@@ -1186,9 +1446,18 @@ function PlanTab({data, update, isDesktop, cook}) {
     const current = cells[`${picker.day}-${picker.meal}`];
     const currentRecipe = typeof current === 'string' ? recipeMap[current] : null;
     const exactMatch = filtered.some(r => r.name?.trim().toLowerCase() === search.trim().toLowerCase());
-    const sugg = search ? [] : suggestFor({ recipes, history, weekKey, day: picker.day, meal: picker.meal, cells });
+    const dayCal = cal[DAYS.indexOf(picker.day)];
+    const sugg = search ? [] : suggestFor({ recipes, history, weekKey, day: picker.day, meal: picker.meal, cells, busy: !isLunch && dayCal.busy });
+    const events = isLunch ? dayCal.allDay : [...dayCal.evening, ...dayCal.allDay];
     const leftover = isLunch && !search ? prevDinner(picker.day) : null;
     return (<div>
+      {events.length > 0 && <div style={{...S.card,marginBottom:14,padding:'10px 14px',background:'var(--accent-bg)',borderColor:'transparent'}}>
+        {events.map((e, i) => <div key={i} style={{display:'flex',alignItems:'center',gap:8,fontSize:'.85rem',padding:'2px 0',color:'var(--text)'}}>
+          <span style={{color:'var(--accent)',display:'flex'}}>{Icon.calendarLg}</span>
+          <span style={{minWidth:0}}>{e.who && <b style={{fontWeight:600}}>{e.who}: </b>}{e.title}
+            <span style={{color:'var(--text-muted)'}}> · {e.start ? `${fmtTime(e.start)}–${fmtTime(e.end)}` : 'all day'}</span></span>
+        </div>)}
+      </div>}
       {currentRecipe && <div style={{...S.card,display:'flex',alignItems:'center',gap:10,marginBottom:14}}>
         <RecipeThumb recipe={currentRecipe} size={40} radius={8} />
         <div style={{flex:1,minWidth:0,...S.itemName}}>{currentRecipe.name}</div>
@@ -1396,6 +1665,7 @@ function PlanTab({data, update, isDesktop, cook}) {
                     {sl ? <div style={{minWidth:0,maxWidth:'100%',display:'flex',alignItems:'center',gap:5,justifyContent:'center',color:sl.muted?'var(--text-muted)':'var(--text)',opacity:d.isPast?.55:1}}>
                           {sl.icon}<span title={sl.tag} style={{fontSize:'.82rem',fontWeight:sl.recipe?500:400,overflow:'hidden',display:'-webkit-box',WebkitLineClamp:2,WebkitBoxOrient:'vertical'}}>{sl.text}</span></div>
                       : <span className="plan-add" style={{color:'var(--text-muted)',display:'flex'}}>{Icon.plusSm}</span>}
+                    {meal === 'Dinner' && !d.isPast && <div style={{maxWidth:'100%'}}><CalLine day={cal[d.di]} center /></div>}
                   </div>
                 );
               })}
@@ -1434,15 +1704,16 @@ function PlanTab({data, update, isDesktop, cook}) {
             <div style={{fontSize:'1.15rem',fontWeight:600,lineHeight:1.15}}>{d.date.getDate()}</div>
           </div>
           {MEALS.map(meal => {
-            const sl = slot(d.day, meal);
+            const sl = slot(d.day, meal), hasCal = !d.isPast && (cal[d.di].evening.length + cal[d.di].allDay.length) > 0;
             return (
-              <button key={meal} onClick={()=>openPicker(d.day,meal)} aria-label={`${DAY_FULL[d.di]} ${meal.toLowerCase()}: ${sl ? sl.text : 'empty'}`}
+              <button key={meal} onClick={()=>openPicker(d.day,meal)} aria-label={`${DAY_FULL[d.di]} ${meal.toLowerCase()}: ${sl ? sl.text : 'empty'}${hasCal && meal === 'Dinner' ? '. ' + [...cal[d.di].evening, ...cal[d.di].allDay].map(calText).join(', ') : ''}`}
                 style={{flex:1,minWidth:0,textAlign:'left',padding:'8px 11px',borderRadius:12,cursor:'pointer',minHeight:56,color:'var(--text)',
                   border: sl ? '1px solid var(--border)' : '1px dashed var(--border)', background: sl ? 'var(--surface)' : 'transparent'}}>
                 <div style={{fontSize:'.64rem',fontWeight:600,textTransform:'uppercase',letterSpacing:'.05em',color:'var(--text-muted)',marginBottom:3,whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{meal}{sl?.tag && ` · ${sl.tag}`}</div>
                 {sl ? <div style={{display:'flex',alignItems:'center',gap:5,fontSize:'.86rem',fontWeight:sl.recipe?500:400,color:sl.muted?'var(--text-muted)':'var(--text)',minWidth:0}}>
                       {sl.icon}<span style={{overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{sl.text}</span></div>
-                  : <div style={{color:'var(--text-muted)',opacity:.55,display:'flex'}}>{Icon.plusSm}</div>}
+                  : !(hasCal && meal === 'Dinner') && <div style={{color:'var(--text-muted)',opacity:.55,display:'flex'}}>{Icon.plusSm}</div>}
+                {meal === 'Dinner' && !d.isPast && <CalLine day={cal[d.di]} />}
               </button>
             );
           })}
@@ -1791,7 +2062,7 @@ function PantryTab({data, update, isDesktop}) {
   const [newCat, setNewCat] = useState('Other');
   const [receiptText, setReceiptText] = useState('');
   const [parsedItems, setParsedItems] = useState([]);
-  const [importDate, setImportDate] = useState(fmtDate(new Date()));
+  const [importDate, setImportDate] = useState(localDate());
   const [importStep, setImportStep] = useState('paste'); // 'paste' | 'review'
 
   const sorted = useMemo(() => {
@@ -1807,7 +2078,7 @@ function PantryTab({data, update, isDesktop}) {
 
   function addItem() {
     if(!newName.trim()) return;
-    const today = fmtDate(new Date());
+    const today = localDate();
     const existing = inventory.find(i=>i.name.toLowerCase()===newName.trim().toLowerCase());
     if(existing) {
       update('inventory', inv => inv.map(i=>i.id===existing.id?{...i,purchases:[...(i.purchases||[]),today]}:i));
@@ -1818,7 +2089,7 @@ function PantryTab({data, update, isDesktop}) {
   }
 
   function markBought(item) {
-    const today = fmtDate(new Date());
+    const today = localDate();
     update('inventory', inv => inv.map(i=>i.id===item.id?{...i,purchases:[...(i.purchases||[]),today]}:i));
   }
 
@@ -2411,7 +2682,7 @@ function App() {
 }
 
 function MainApp({session, tab, setTab}) {
-  const {data, update, sync, syncNow} = useKitchenData(session.user.id);
+  const {data, update, sync, syncNow, settingsOk} = useKitchenData(session.user.id);
   const [showSettings, setShowSettings] = useState(false);
   const isDesktop = useMediaQuery('(min-width: 768px)');
   const T = useTimers();
@@ -2476,7 +2747,7 @@ function MainApp({session, tab, setTab}) {
         {/* Mobile tab bar */}
         {!isDesktop && <TabBar tab={tab} setTab={setTab} isDesktop={false} />}
       </div>
-      <SettingsSheet open={showSettings} onClose={()=>setShowSettings(false)} session={session} sync={sync} syncNow={syncNow} />
+      <SettingsSheet open={showSettings} onClose={()=>setShowSettings(false)} session={session} sync={sync} syncNow={syncNow} data={data} update={update} settingsOk={settingsOk} />
       {cookRecipe
         ? <CookingMode key={cookRecipe.id} recipe={cookRecipe} T={T} step={cooking.step || 0}
             setStep={fn => setCooking(c => ({ ...c, step: typeof fn === 'function' ? fn(c.step || 0) : fn }))}

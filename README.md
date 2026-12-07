@@ -4,7 +4,7 @@ Meal planning for two: a weekly plan, recipes with cooking mode, a pantry that l
 
 ## Supabase setup
 
-The app stores everything in one row per account in the `user_data` table (`kitchen_*` columns). Two optional steps turn on the newer features:
+The app stores everything in one row per account in the `user_data` table (`kitchen_*` columns). These optional steps turn on the newer features:
 
 ### 1. Live updates between phones
 
@@ -35,6 +35,48 @@ supabase functions deploy import-recipe --no-verify-jwt
 Without the CLI: go to **Edge Functions → Deploy a new function → Via editor**, name it `import-recipe`, paste in the contents of `supabase/functions/import-recipe/index.ts`, and turn off **Verify JWT** in the function's settings.
 
 On Android, once the app is installed you can also share a link from Chrome straight to **Our Kitchen** to import it.
+
+### 3. Settings column (for calendars and Siri)
+
+Calendars and the Siri key are stored in one more column, so they're shared between your phones. In **SQL Editor**, run:
+
+```sql
+alter table public.user_data add column if not exists kitchen_settings jsonb;
+```
+
+Until this is done the app works as before, keeps calendar links on the phone they were added on, and shows this step in **Settings**.
+
+### 4. Calendars on the meal plan
+
+The meal plan can show evening plans from a calendar link, such as an iCloud public calendar. Busy evenings appear on the dinner slots. **Fill empty dinners** leaves nights out free and picks quicker recipes for busy nights. The `calendar-events` function reads the calendar, because browsers can't. Only signed-in users can call it.
+
+```bash
+supabase functions deploy calendar-events --no-verify-jwt
+```
+
+Then, in the app, go to **Settings → Calendars → Add a calendar**. To get the link on an iPhone:
+1. Open the Calendar app and tap **Calendars**.
+2. Tap **ⓘ** next to the calendar.
+3. Turn on **Public Calendar**, tap **Share Link…**, then **Copy**.
+
+Anyone with a public calendar link can see that calendar's events. Turning **Public Calendar** off stops the link working. Google and Outlook calendars also work, using their secret iCal (.ics) address.
+
+### 5. Siri and the shopping list
+
+The `kitchen-shortcut` function lets an iPhone Shortcut do three things without signing in:
+- add to the shopping list ("Hey Siri, kitchen list… milk, eggs and bread")
+- say what's on the list
+- say what's for dinner tonight
+
+It uses a private key made in the app. It reads and writes the database with the service role key that Supabase gives Edge Functions automatically, so that key never leaves the server. It needs the settings column from step 3.
+
+```bash
+supabase functions deploy kitchen-shortcut --no-verify-jwt
+```
+
+Then, in the app, go to **Settings → Siri → Set up Siri** and follow the steps shown there on each phone. **Make a new key** in the same place turns off old Shortcuts.
+
+Without the CLI, deploy either function the same way as step 2: create a function with that name in the dashboard editor, paste in its `index.ts`, and turn off **Verify JWT**.
 
 ## Releasing changes
 
