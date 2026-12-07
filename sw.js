@@ -1,4 +1,4 @@
-const CACHE_VERSION = '1.7.0';
+const CACHE_VERSION = '1.7.1';
 const CACHE_NAME = 'our-kitchen-v' + CACHE_VERSION;
 
 const PRECACHE = [
@@ -12,10 +12,13 @@ const PRECACHE = [
   'https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.24.7/babel.min.js',
 ];
 
+// cache:'reload' skips the browser's own HTTP cache, so a new version never stores an old
+// copy of the page. One unreachable CDN file doesn't stop the update.
 self.addEventListener('install', event => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then(cache => cache.addAll(PRECACHE))
+      .then(cache => Promise.all(PRECACHE.map(url =>
+        cache.add(new Request(url, { cache: 'reload' })).catch(err => { if (!/^https?:/.test(url)) throw err; }))))
       .then(() => self.skipWaiting())
   );
 });
@@ -53,7 +56,21 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // App shell and CDN: cache first, network fallback
+  // The app page itself: always try the network first (so updates show up straight away),
+  // and use the saved copy when offline.
+  const isPage = event.request.mode === 'navigate' ||
+    (url.origin === self.location.origin && (url.pathname.endsWith('/') || url.pathname.endsWith('/index.html')));
+  if (isPage) {
+    event.respondWith(
+      fetch(url.href, { cache: 'no-cache', credentials: 'same-origin' }).then(response => {
+        if (response.ok) { const clone = response.clone(); caches.open(CACHE_NAME).then(cache => cache.put('./index.html', clone)); }
+        return response;
+      }).catch(() => caches.match('./index.html').then(r => r || caches.match('./')))
+    );
+    return;
+  }
+
+  // Libraries, icons and other files: cache first, network fallback
   event.respondWith(
     caches.match(event.request).then(cached => {
       if (cached) return cached;
@@ -63,11 +80,6 @@ self.addEventListener('fetch', event => {
           caches.open(CACHE_NAME).then(cache => cache.put(event.request, clone));
         }
         return response;
-      }).catch(() => {
-        // Offline fallback for navigation
-        if (event.request.mode === 'navigate') {
-          return caches.match('./index.html');
-        }
       });
     })
   );
