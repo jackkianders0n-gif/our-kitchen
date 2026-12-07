@@ -76,6 +76,22 @@ supabase functions deploy kitchen-shortcut --no-verify-jwt
 
 Then, in the app, go to **Settings → Siri → Set up Siri** and follow the steps shown there on each phone. **Make a new key** in the same place turns off old Shortcuts.
 
+### 6. Recipe photos
+
+Photos you add to recipes are stored in Supabase Storage. The phone shrinks each one first. In **SQL Editor**, run this once:
+
+```sql
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('recipe-photos', 'recipe-photos', true, 5242880, array['image/jpeg'])
+on conflict (id) do nothing;
+create policy "Add own recipe photos" on storage.objects for insert to authenticated
+with check (bucket_id = 'recipe-photos' and (storage.foldername(name))[1] = auth.uid()::text);
+create policy "Remove own recipe photos" on storage.objects for delete to authenticated
+using (bucket_id = 'recipe-photos' and (storage.foldername(name))[1] = auth.uid()::text);
+```
+
+This creates a `recipe-photos` bucket. Only your signed-in account can add or delete photos, in its own folder. The photos themselves are public links, so anyone with a photo's address can view it. Your recipes stay private. The app shows this SQL if you try to add a photo before running it.
+
 Without the CLI, deploy either function the same way as step 2: create a function with that name in the dashboard editor, paste in its `index.ts`, and turn off **Verify JWT**.
 
 ## Releasing changes

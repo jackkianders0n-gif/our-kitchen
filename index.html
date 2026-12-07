@@ -77,7 +77,7 @@ const {useState,useEffect,useCallback,useMemo,useRef,createContext,useContext} =
 // ======================== CONFIG ========================
 const SUPABASE_URL = 'https://wvedhcuebfdfkhfvphlb.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_bkeGnvruQEz3MsVDZiJ03g_bhXXDjgC';
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.6.0';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, storageKey: 'kitchen-auth' }
 });
@@ -92,8 +92,8 @@ const CAT_COLORS = {'Fruit & Veg':'#6B9B6E','Meat & Fish':'#D4715E','Dairy':'#7B
 const cellNote = v => (v && typeof v === 'object' && v.note) ? v.note : null;
 
 const CATEGORY_KEYWORDS = {
-  'Fruit & Veg': ['apple','banana','orange','lemon','lime','grape','strawberr','blueberr','raspberr','mango','pear','peach','melon','avocado','tomato','potato','onion','garlic','carrot','broccoli','spinach','lettuce','cucumber','pepper','courgette','aubergine','mushroom','celery','leek','cabbage','kale','sweetcorn','corn on','pea','bean','lentil','salad','herb','basil','coriander','parsley','mint','ginger','chilli','fruit','veg','vegetable','spring onion','sweet potato','butternut','beetroot','radish','asparagus','tenderstem','rocket','watercress','pak choi'],
-  'Meat & Fish': ['chicken','beef','pork','lamb','mince','steak','sausage','bacon','ham','turkey','duck','salmon','tuna','cod','prawn','shrimp','fish','fillet','breast','thigh','wing','rib','gammon','chorizo','pepperoni','salami','mackerel','haddock','sea bass','crab','lobster','anchov'],
+  'Fruit & Veg': ['apple','banana','orange','lemon','lime','grape','strawberr','blueberr','raspberr','mango','pear','peach','melon','avocado','tomato','potato','onion','garlic','carrot','broccoli','spinach','lettuce','cucumber','pepper','courgette','aubergine','mushroom','celery','leek','cabbage','kale','sweetcorn','corn on','baby corn','sugar snap','mangetout','pumpkin','fennel','shallot','pea','bean','lentil','salad','herb','basil','coriander','parsley','mint','ginger','chilli','fruit','veg','vegetable','spring onion','sweet potato','butternut','beetroot','radish','asparagus','tenderstem','rocket','watercress','pak choi'],
+  'Meat & Fish': ['chicken','beef','pork','lamb','mince','steak','sausage','bacon','ham','turkey','duck','salmon','tuna','cod','prawn','shrimp','fish','fillet','breast','thigh','wing','rib','gammon','chorizo','pepperoni','salami','mackerel','haddock','sea bass','crab','lobster','anchov','burger','meatball','pancetta','prosciutto'],
   'Dairy': ['milk','cheese','butter','yogurt','yoghurt','cream','creme fraiche','egg','margarine','spread','cheddar','mozzarella','parmesan','brie','camembert','gouda','feta','halloumi','mascarpone','ricotta','quark','skyr','fromage'],
   'Bakery': ['bread','roll','baguette','croissant','muffin','cake','pastry','scone','wrap','pitta','naan','bagel','brioche','sourdough','crumpet','pancake','waffle','tortilla','ciabatta','focaccia','hot cross'],
   'Frozen': ['frozen','ice cream','pizza','fish finger','nugget','lolly','sorbet','gelato','frozen veg','frozen fruit','potato waffle','garlic bread'],
@@ -130,60 +130,58 @@ function calcRestock(purchases) {
   return { avgDays:avg, daysSince:since, overdue:since-avg, isOverdue:since>avg };
 }
 
+// Keywords match at the start of a word, so "gin" doesn't match "original"
+const kwMatch = (lower, kw) => { let i = lower.indexOf(kw); while (i >= 0) { if (i === 0 || !/[a-z]/.test(lower[i-1])) return true; i = lower.indexOf(kw, i + 1); } return false; };
 function guessCategory(name) {
   const lower = name.toLowerCase();
   for (const [cat, keywords] of Object.entries(CATEGORY_KEYWORDS)) {
-    if (keywords.some(kw => lower.includes(kw))) return cat;
+    if (keywords.some(kw => kwMatch(lower, kw))) return cat;
   }
   return 'Other';
 }
 
+// Reads item names from pasted order confirmations / receipts. Handles "£4.30", "£ 4.30" and
+// "4.30", quantity columns ("Courgettes  1  £1.45", "2 x Milk", "Qty: 2"), and a price that
+// wrapped onto its own line (or a name, quantity and price each on their own line).
+const RECEIPT_PRICE = /(?:£\s*-?\d+(?:\.\d{2})?|(?:^|\s)-?\d+\.\d{2})(?=\s|$)/g;
+const RECEIPT_SKIP = /^(sub-?total|total|delivery|saving|clubcard|nectar|sparks|item[s]?\b|product[s]?\b|qty\b|quantity|price|description|your order|order summary|substitut|payment|paid|card ending|visa|mastercard|amex|slot|basket|multibuy|offer|discount|refund|carrier bag|bag charge|minimum|estimated|original|price match|you saved|reward|point|receipt|order ref|order number|invoice|vat|thank you|great choice|next delivery|helpful|rate your|how was|customer ref|driver|packed by|this order|standard delivery|free delivery|pick.?up|collect|click.?collect|balance|change|cash|tender|promotion|promo|voucher|coupon)/i;
+const RECEIPT_BRANDS = /^(?:by Sainsbury'?s|Sainsbury'?s|Taste the Difference|TTD|SO Organic|Stamford Street Co\.?|Hubbard'?s|Ocado Life|Ocado Own|Ocado|Go Cook|Good Natured|M\s?&\s?S Food|M\s?&\s?S|Marks (?:&|and) Spencer|Tesco Finest|Tesco|Asda Extra Special|Asda|Morrisons The Best|Morrisons|Essential Waitrose|Waitrose Duchy Organic|Waitrose|Co-?op|Aldi|Lidl)\s+/i;
 function parseReceipt(text) {
-  const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
+  const lines = text.split(/\r?\n/).map(l => l.replace(/\t/g, '  ').trim()).filter(Boolean);
   const items = [];
-  const priceRe = /£-?\d+\.\d{2}/;
-
-  // Skip patterns
-  const skipRe = /^(subtotal|total|delivery|saving|clubcard|nectar|item[s]?\b|product[s]?\b|qty\b|quantity|price|description|your order|order summary|substitut|payment|paid|card ending|visa|mastercard|amex|slot|basket|multibuy|offer|discount|refund|carrier bag|bag charge|minimum|estimated|original|price match|you saved|reward|point|receipt|order ref|order number|invoice|vat|thank you|great choice|next delivery|helpful|rate your|how was|customer ref|driver|packed by|this order|standard delivery|free delivery|pick.?up|collect|click.?collect)/i;
-  const dateRe = /^\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4}/;
-  const sepRe = /^[=\-_*~·•—–]+$/;
-
+  const dateRe = /^\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}/;
+  const sepRe = /^[=\-_*~·•—–\s]+$/;
+  const hasPrice = l => { RECEIPT_PRICE.lastIndex = 0; return RECEIPT_PRICE.test(l); };
+  const stripPrices = l => l.replace(RECEIPT_PRICE, ' ');
+  function clean(raw) {
+    let name = stripPrices(raw);
+    name = name.replace(/\b(?:qty|quantity)\s*:?\s*\d+/gi, ' ');
+    name = name.replace(/\s+x\s*\d+\s*$/i, '');           // "Milk x 2"
+    name = name.replace(/(?:\s+\d+)+\s*$/, '');            // quantity column: "Courgettes  1"
+    name = name.replace(/^\d+\s*(?:x\s*)?(?=\p{L})/iu, ''); // "2 x Milk", "1 Bananas"
+    name = name.replace(/^[,.\-–—:;|*•]+|[,.\-–—:;|*•]+$/g, '').replace(/\s{2,}/g, ' ').trim();
+    for (let i = 0; i < 2; i++) name = name.replace(RECEIPT_BRANDS, '');
+    return name.trim();
+  }
+  let pending = null; // a line that looks like a product but whose price hasn't appeared yet
   for (const line of lines) {
-    if (skipRe.test(line)) continue;
-    if (dateRe.test(line)) continue;
-    if (sepRe.test(line)) continue;
-    if (line.length < 3) continue;
-
-    // Must have a price to be a credible item line
-    if (!priceRe.test(line)) continue;
-
-    let name = line;
-    // Strip all prices
-    name = name.replace(/£-?\d+\.\d{2}/g, '');
-    // Strip quantity patterns
-    name = name.replace(/\b(?:qty|quantity)\s*:?\s*\d+/gi, '');
-    name = name.replace(/\s+x\s*\d+\s*$/i, '');
-    name = name.replace(/^\d+\s*x\s+/i, '');
-    // Strip store brand prefixes
-    name = name.replace(/^(?:Sainsbury'?s?|by Sainsbury'?s?|Taste the Difference|TTD|SO Organic|Stamford Street Co\.?|Hubbard'?s?|Ocado|Ocado Life|Ocado Own|Go Cook|Good Natured)\s+/i, '');
-    // Strip leading/trailing punctuation and whitespace
-    name = name.replace(/^[,.\-–—:;|]+|[,.\-–—:;|]+$/g, '').trim();
-    // Collapse multiple spaces
-    name = name.replace(/\s{2,}/g, ' ');
-
-    if (name.length >= 2 && !/^\d+$/.test(name)) {
-      items.push({ name, category: guessCategory(name), selected: true });
+    if (RECEIPT_SKIP.test(line) || dateRe.test(line) || sepRe.test(line)) { if (!/^(qty|quantity)\b/i.test(line)) pending = null; continue; }
+    const rest = clean(line);
+    const named = rest.length >= 2 && /\p{L}{2}/u.test(rest);
+    if (hasPrice(line)) {
+      if (named) items.push(rest);
+      else if (pending) items.push(pending);    // price on its own line belongs to the line above
+      pending = null;
+    } else {
+      pending = named && line.length <= 120 ? rest : null;
     }
   }
-
-  // Deduplicate by name (case-insensitive)
   const seen = new Set();
-  return items.filter(i => {
-    const key = i.name.toLowerCase();
+  return items.filter(name => {
+    const key = name.toLowerCase();
     if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+    seen.add(key); return true;
+  }).map(name => ({ name, category: guessCategory(name), selected: true }));
 }
 
 function useMediaQuery(query) {
@@ -312,6 +310,7 @@ Object.assign(Icon, {
   check2: svgI(<path d="M20 6 9 17l-5-5"/>, 14),
   calendar: svgI(<><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/></>, 12),
   calendarLg: svgI(<><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/></>, 16),
+  camera: svgI(<><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></>, 18),
   mic: svgI(<><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v1a7 7 0 0 1-14 0v-1"/><path d="M12 18v4"/></>, 16),
   copy: svgI(<><rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></>, 14),
 });
@@ -1796,12 +1795,93 @@ function normalizeImported(r, url) {
 }
 
 // ======================== RECIPES TAB ========================
+// ======================== RECIPE PHOTOS ========================
+// Photos go in a Supabase Storage bucket (not in the synced data, which would make every
+// sync slow). They're shrunk on the phone first, so uploads are quick on mobile data.
+const PHOTO_BUCKET = 'recipe-photos';
+const PHOTOS_SQL = `insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('recipe-photos', 'recipe-photos', true, 5242880, array['image/jpeg'])
+on conflict (id) do nothing;
+create policy "Add own recipe photos" on storage.objects for insert to authenticated
+with check (bucket_id = 'recipe-photos' and (storage.foldername(name))[1] = auth.uid()::text);
+create policy "Remove own recipe photos" on storage.objects for delete to authenticated
+using (bucket_id = 'recipe-photos' and (storage.foldername(name))[1] = auth.uid()::text);`;
+const isOurPhoto = url => typeof url === 'string' && url.includes(`/storage/v1/object/public/${PHOTO_BUCKET}/`);
+function removePhoto(url) {
+  if (!isOurPhoto(url)) return;
+  try {
+    const path = decodeURIComponent(url.split(`/${PHOTO_BUCKET}/`)[1].split('?')[0]);
+    Promise.resolve(sb.storage.from(PHOTO_BUCKET).remove([path])).catch(() => {});
+  } catch(e) {}
+}
+async function shrinkPhoto(file, max = 1600) {
+  const src = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('unreadable')); i.src = src; });
+    const scale = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const w = Math.max(1, Math.round(img.naturalWidth * scale)), h = Math.max(1, Math.round(img.naturalHeight * scale));
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h); ctx.drawImage(img, 0, 0, w, h);
+    return await new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('unreadable')), 'image/jpeg', 0.82));
+  } finally { URL.revokeObjectURL(src); }
+}
+async function uploadPhoto(file) {
+  const blob = await shrinkPhoto(file);
+  const { data } = await sb.auth.getSession();
+  const uid = data?.session?.user?.id;
+  if (!uid) throw new Error('signed out');
+  const path = `${uid}/${genId()}.jpg`;
+  const { error } = await sb.storage.from(PHOTO_BUCKET).upload(path, blob, { contentType:'image/jpeg', cacheControl:'31536000', upsert:false });
+  if (error) throw error;
+  return sb.storage.from(PHOTO_BUCKET).getPublicUrl(path).data.publicUrl;
+}
+function photoError(e) {
+  const m = String(e?.message || e || '');
+  if (m === 'unreadable') return { text: "That photo couldn't be read. Try a different one." };
+  if (!navigator.onLine) return { text: "You're offline. Add the photo when you're connected." };
+  if (/bucket not found|row-level security|policy|unauthori[sz]ed|403|404/i.test(m + ' ' + (e?.statusCode || '')))
+    return { text: 'Photo storage isn’t set up yet. In Supabase, open SQL Editor and run this once:', sql: true };
+  return { text: "Couldn't upload the photo. Try again in a moment." };
+}
+function PhotoPicker({ image, onChange, onBusy }) {
+  const [busy, setBusy] = useState(false), [err, setErr] = useState(null);
+  async function pick(e) {
+    const file = e.target.files && e.target.files[0]; e.target.value = '';
+    if (!file) return;
+    setBusy(true); onBusy(true); setErr(null);
+    try { onChange(await uploadPhoto(file)); }
+    catch(ex) { setErr(photoError(ex)); }
+    setBusy(false); onBusy(false);
+  }
+  const input = <input type="file" accept="image/*" onChange={pick} disabled={busy} style={{display:'none'}} />;
+  return (<div style={S.field}>
+    <span style={S.label}>Photo</span>
+    {image ? (<div>
+      <div style={{position:'relative'}}>
+        <img src={image} alt="" referrerPolicy="no-referrer" style={{width:'100%',height:180,objectFit:'cover',borderRadius:12,display:'block',background:'var(--border)'}} />
+        {busy && <div style={{position:'absolute',inset:0,borderRadius:12,background:'rgba(0,0,0,.45)',color:'#fff',display:'flex',alignItems:'center',justifyContent:'center',fontWeight:600,fontSize:'.9rem'}}>Uploading…</div>}
+      </div>
+      <div style={{display:'flex',gap:8,marginTop:8}}>
+        <label style={{...S.btn,...S.btnSecondary,...S.btnSm,opacity:busy?.5:1}}>{input}{Icon.camera} Change photo</label>
+        <Btn ghost sm type="button" disabled={busy} onClick={() => onChange('')}>Remove</Btn>
+      </div>
+    </div>) : (
+      <label style={{width:'100%',height:110,border:'1.5px dashed var(--border)',borderRadius:12,color:'var(--text-muted)',display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',gap:6,cursor:busy?'default':'pointer',fontSize:'.85rem',fontWeight:500}}>
+        {input}{busy ? 'Uploading…' : <>{Icon.camera}<span>Add a photo</span></>}
+      </label>)}
+    {err && <div role="alert" style={{fontSize:'.82rem',marginTop:8,padding:'8px 12px',borderRadius:10,background:'var(--danger-bg)',color:'var(--danger)'}}>
+      {err.text}{err.sql && <><CopyField value={PHOTOS_SQL} label="SQL" /><span>Then try adding the photo again.</span></>}</div>}
+  </div>);
+}
+
 function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared}) {
   const {recipes} = data;
   const [search, setSearch] = useState('');
   const [view, setView] = useState(null);
   const [form, setForm] = useState(null);
   const [imp, setImp] = useState(null); // {url, busy, error, existingId}
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const origImage = useRef(null); // the photo the recipe had when the form opened
 
   async function runImport(rawUrl) {
     const url = (rawUrl || '').trim();
@@ -1822,22 +1902,29 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared}) {
       }
       if (!res?.recipe) { setImp(i => ({...i, busy:false, error: res?.error || "Couldn't find a recipe on that page."})); return; }
       setForm(normalizeImported(res.recipe, res.url || url));
-      setImp(null); setView('add');
+      origImage.current = null; setImp(null); setView('add');
     } catch(e) { setImp(i => ({...i, busy:false, error:"Couldn't import that link. Try again in a moment."})); }
   }
   useEffect(() => { if (sharedUrl) { setView(null); setImp({ url: sharedUrl }); runImport(sharedUrl); clearShared(); } }, [sharedUrl]);
 
   function openAdd() {
     setForm({name:'',servings:'4',prepTime:'',cookTime:'',category:'Other',tags:[],ingredients:[{name:'',qty:''}],method:['']});
-    setView('add');
+    origImage.current = null; setView('add');
   }
   function openEdit(r) {
     setForm({...r,category:recipeMain(r),tags:r.tags||[],ingredients:r.ingredients?.length?[...r.ingredients.map(i=>({...i}))]:[{name:'',qty:''}],method:r.method?.length?[...r.method]:['']});
-    setView('edit');
+    origImage.current = r.image || null; setView('edit');
   }
 
+  // Closing the form without saving: throw away a photo uploaded for it
+  function cancelForm() {
+    if (photoBusy) return;
+    if (form?.image && form.image !== origImage.current) removePhoto(form.image);
+    setView(null); setForm(null);
+  }
   function saveRecipe() {
-    if(!form?.name?.trim()) return;
+    if(!form?.name?.trim() || photoBusy) return;
+    if (origImage.current && origImage.current !== form.image) removePhoto(origImage.current);
     const rec = {
       name:form.name.trim(), servings:form.servings||'4', prepTime:form.prepTime||'', cookTime:form.cookTime||'',
       category:form.category||'Other', tags:form.tags||[],
@@ -1846,7 +1933,7 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared}) {
       method:form.method.filter(s=>s.trim()),
     };
     if(form.id) {
-      update('recipes', rs => rs.map(r => r.id===form.id ? {...r,...rec} : r));
+      update('recipes', rs => rs.map(r => { if (r.id !== form.id) return r; const n = {...r, ...rec}; if (!rec.image) delete n.image; return n; }));
     } else {
       rec.id = genId(); rec.createdAt = new Date().toISOString();
       update('recipes', rs => [...rs, rec]);
@@ -1856,6 +1943,7 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared}) {
 
   function deleteRecipe(id) {
     if(!confirm('Delete this recipe?')) return;
+    removePhoto(recipes.find(r => r.id === id)?.image);
     update('recipes', rs => rs.filter(r => r.id!==id));
     setView(null);
   }
@@ -1899,6 +1987,7 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared}) {
       {f.source && !f.id && <div style={{background:'var(--success-bg)',borderRadius:10,padding:'10px 12px',fontSize:'.85rem',marginBottom:14}}>
         Imported from <strong>{(()=>{try{return new URL(f.source).hostname.replace(/^www\./,'')}catch(e){return 'the web'}})()}</strong>. Check it over, then save.</div>}
       <div style={S.field}><label style={S.label}>Name</label><input value={f.name} onChange={e=>set('name',e.target.value)} placeholder="Recipe name" /></div>
+      <PhotoPicker image={f.image} onChange={url => set('image', url)} onBusy={setPhotoBusy} />
       <div style={S.fieldRow}>
         <div style={{...S.field,flex:1}}><label style={S.label}>Servings</label><input value={f.servings} onChange={e=>set('servings',e.target.value)} placeholder="4" /></div>
         <div style={{...S.field,flex:1}}><label style={S.label}>Main ingredient</label>
@@ -1936,7 +2025,7 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared}) {
       ))}
       <button style={S.btnGhost} onClick={addStep}>+ Add step</button>
       <div style={{display:'flex',gap:8,marginTop:20}}>
-        <Btn primary onClick={saveRecipe} disabled={!f.name.trim()}>Save recipe</Btn>
+        <Btn primary onClick={saveRecipe} disabled={!f.name.trim() || photoBusy}>{photoBusy ? 'Uploading photo…' : 'Save recipe'}</Btn>
       </div>
     </div>);
   }
@@ -2044,7 +2133,7 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared}) {
         <Btn primary type="submit" style={{width:'100%'}} disabled={imp.busy || !imp.url.trim()}>{imp.busy ? 'Fetching recipe…' : 'Import'}</Btn>
       </form>}
     </Overlay>
-    <Overlay open={view==='add'||view==='edit'} onClose={()=>{setView(null);setForm(null)}} title={view==='edit'?'Edit recipe':'Add recipe'}>
+    <Overlay open={view==='add'||view==='edit'} onClose={cancelForm} title={view==='edit'?'Edit recipe':'Add recipe'}>
       {form && RecipeForm()}
     </Overlay>
     <Overlay open={!!viewRecipe} onClose={()=>setView(null)} title={viewRecipe?.name||''}>
@@ -2199,7 +2288,7 @@ function PantryTab({data, update, isDesktop}) {
       {importStep === 'paste' ? (
         <div>
           <p style={{fontSize:'.85rem',color:'var(--text-muted)',marginBottom:14,lineHeight:1.5}}>
-            Paste your order confirmation text from Sainsbury's, Ocado or similar. The parser will extract item names and auto-categorise them.
+            Paste the items from an order confirmation email or receipt (Sainsbury's, Tesco, M&S, Ocado and others). You can check the items before adding them.
           </p>
           <div style={S.field}>
             <label style={S.label}>Purchase date</label>

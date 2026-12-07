@@ -19,8 +19,8 @@ const WEEKDAY: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4
 
 // Kept in step with CATEGORY_KEYWORDS in index.html
 const CATEGORY_KEYWORDS: Record<string, string[]> = {
-  'Fruit & Veg': ['apple','banana','orange','lemon','lime','grape','strawberr','blueberr','raspberr','mango','pear','peach','melon','avocado','tomato','potato','onion','garlic','carrot','broccoli','spinach','lettuce','cucumber','pepper','courgette','aubergine','mushroom','celery','leek','cabbage','kale','sweetcorn','corn on','pea','bean','lentil','salad','herb','basil','coriander','parsley','mint','ginger','chilli','fruit','veg','vegetable','spring onion','sweet potato','butternut','beetroot','radish','asparagus','tenderstem','rocket','watercress','pak choi'],
-  'Meat & Fish': ['chicken','beef','pork','lamb','mince','steak','sausage','bacon','ham','turkey','duck','salmon','tuna','cod','prawn','shrimp','fish','fillet','breast','thigh','wing','rib','gammon','chorizo','pepperoni','salami','mackerel','haddock','sea bass','crab','lobster','anchov'],
+  'Fruit & Veg': ['apple','banana','orange','lemon','lime','grape','strawberr','blueberr','raspberr','mango','pear','peach','melon','avocado','tomato','potato','onion','garlic','carrot','broccoli','spinach','lettuce','cucumber','pepper','courgette','aubergine','mushroom','celery','leek','cabbage','kale','sweetcorn','corn on','baby corn','sugar snap','mangetout','pumpkin','fennel','shallot','pea','bean','lentil','salad','herb','basil','coriander','parsley','mint','ginger','chilli','fruit','veg','vegetable','spring onion','sweet potato','butternut','beetroot','radish','asparagus','tenderstem','rocket','watercress','pak choi'],
+  'Meat & Fish': ['chicken','beef','pork','lamb','mince','steak','sausage','bacon','ham','turkey','duck','salmon','tuna','cod','prawn','shrimp','fish','fillet','breast','thigh','wing','rib','gammon','chorizo','pepperoni','salami','mackerel','haddock','sea bass','crab','lobster','anchov','burger','meatball','pancetta','prosciutto'],
   'Dairy': ['milk','cheese','butter','yogurt','yoghurt','cream','creme fraiche','egg','margarine','spread','cheddar','mozzarella','parmesan','brie','camembert','gouda','feta','halloumi','mascarpone','ricotta','quark','skyr','fromage'],
   'Bakery': ['bread','roll','baguette','croissant','muffin','cake','pastry','scone','wrap','pitta','naan','bagel','brioche','sourdough','crumpet','pancake','waffle','tortilla','ciabatta','focaccia','hot cross'],
   'Frozen': ['frozen','ice cream','pizza','fish finger','nugget','lolly','sorbet','gelato','frozen veg','frozen fruit','potato waffle','garlic bread'],
@@ -29,9 +29,11 @@ const CATEGORY_KEYWORDS: Record<string, string[]> = {
   'Household': ['soap','detergent','washing','fabric','bleach','cleaner','sponge','cloth','bin bag','kitchen roll','toilet roll','tissue','foil','cling film','bag','battery','candle','air freshener','dishwash','rinse aid','hand wash','shower','shampoo','conditioner','toothpaste','deodorant','razor'],
 };
 
+// Keywords match at the start of a word, so "gin" doesn't match "original"
+const kwMatch = (lower: string, kw: string) => { let i = lower.indexOf(kw); while (i >= 0) { if (i === 0 || !/[a-z]/.test(lower[i - 1])) return true; i = lower.indexOf(kw, i + 1); } return false; };
 export function guessCategory(name: string) {
   const lower = name.toLowerCase();
-  for (const [cat, keywords] of Object.entries(CATEGORY_KEYWORDS)) if (keywords.some(kw => lower.includes(kw))) return cat;
+  for (const [cat, keywords] of Object.entries(CATEGORY_KEYWORDS)) if (keywords.some(kw => kwMatch(lower, kw))) return cat;
   return 'Other';
 }
 
