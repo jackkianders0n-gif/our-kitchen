@@ -78,7 +78,7 @@ const {useState,useEffect,useCallback,useMemo,useRef,createContext,useContext} =
 // ======================== CONFIG ========================
 const SUPABASE_URL = 'https://wvedhcuebfdfkhfvphlb.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_bkeGnvruQEz3MsVDZiJ03g_bhXXDjgC';
-const APP_VERSION = '1.7.1';
+const APP_VERSION = '1.8.0';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, storageKey: 'kitchen-auth' }
 });
@@ -776,7 +776,8 @@ function merge3(b, l, r) {
   if (deepEq(b, l)) return r;
   if (deepEq(b, r)) return l;
   if (Array.isArray(l) && Array.isArray(r)) {
-    const bb = Array.isArray(b) ? b : [];
+    // a single value that became a list on both phones (one dish -> several) counts as that list of one
+    const bb = Array.isArray(b) ? b : (b != null && isPrim(b) ? [b] : []);
     if (isIdList(l) && isIdList(r) && isIdList(bb)) return mergeById(bb, l, r);
     if (l.every(isPrim) && r.every(isPrim) && bb.every(isPrim)) return mergeMultiset(bb, l, r);
     return l;
@@ -1020,8 +1021,24 @@ function AuthScreen({onLogin}) {
 }
 
 // ======================== SUGGESTIONS ========================
-const cellRecipeId = v => typeof v === 'string' && v !== '__OUT__' ? v : null;
-const cellLeftover = v => (v && typeof v === 'object' && v.leftover) ? v.leftover : null;
+// A cell can also hold several dishes (a curry, rice and naan): an array of those values.
+const cellItems = v => {
+  if (!Array.isArray(v)) return v ? [v] : [];
+  const seen = new Set(); // both phones adding the same dish at once shows it once
+  return v.filter(x => { if (!x) return false; const k = JSON.stringify(x); if (seen.has(k)) return false; seen.add(k); return true; });
+};
+const packCell = items => items.length === 0 ? undefined : items.length === 1 ? items[0] : items;
+const itemRecipeId = v => typeof v === 'string' && v !== '__OUT__' ? v : null;
+const cellRecipeIds = v => cellItems(v).map(itemRecipeId).filter(Boolean);
+const cellRecipeId = v => cellRecipeIds(v)[0] || null; // the first (main) recipe
+const cellLeftover = v => { const x = cellItems(v).find(i => i && typeof i === 'object' && i.leftover); return x ? x.leftover : null; };
+// What to call one dish: a recipe's name, a typed meal, leftovers, or eating out
+function itemLabel(i, recipeMap, long) {
+  if (i === '__OUT__') return 'Eating out';
+  if (i && typeof i === 'object') { if (i.leftover) return long ? `Leftovers: ${recipeMap[i.leftover]?.name || ''}` : (recipeMap[i.leftover]?.name || 'Leftovers'); return i.note || null; }
+  return recipeMap[i]?.name || null;
+}
+const cellLabels = (v, recipeMap, long) => cellItems(v).map(i => itemLabel(i, recipeMap, long)).filter(Boolean);
 // Week keys come from fmtDate (UTC) of a local Saturday midnight, which in summer time is the
 // Friday's date, so a Friday key means the Saturday after it.
 const weekKeyDate = wk => { const d = parseDate(wk); if (d.getDay() === 5) d.setDate(d.getDate() + 1); return d; };
@@ -1032,10 +1049,9 @@ function planHistory(mealplans) {
   const h = {};
   for (const [wk, p] of Object.entries(mealplans || {})) {
     for (const [key, v] of Object.entries(p?.cells || {})) {
-      const id = cellRecipeId(v); if (!id) continue;
       const [day, meal] = key.split('-');
       if (!DAYS.includes(day)) continue;
-      (h[id] = h[id] || []).push({ wk, day, meal, date: dayDate(wk, day) });
+      cellRecipeIds(v).forEach(id => (h[id] = h[id] || []).push({ wk, day, meal, date: dayDate(wk, day) }));
     }
   }
   return h;
@@ -1046,11 +1062,11 @@ function planHistory(mealplans) {
 function suggestFor({ recipes, history, weekKey, day, meal, cells, exclude = [], jitter = 0, busy = false }) {
   const target = dayDate(weekKey, day), di = DAYS.indexOf(day), thisKey = `${day}-${meal}`;
   const byId = {}; recipes.forEach(r => byId[r.id] = r);
-  const inWeek = new Set(Object.entries(cells).filter(([k]) => k !== thisKey).map(([, v]) => cellRecipeId(v)).filter(Boolean));
+  const inWeek = new Set(Object.entries(cells).filter(([k]) => k !== thisKey).flatMap(([, v]) => cellRecipeIds(v)));
   const nearCats = [];
   [DAYS[di-1], day, DAYS[di+1]].forEach(d => d && MEALS.forEach(m => {
     if (`${d}-${m}` === thisKey) return;
-    const r = byId[cellRecipeId(cells[`${d}-${m}`])]; if (r && recipeMain(r) !== 'Other') nearCats.push(recipeMain(r));
+    cellRecipeIds(cells[`${d}-${m}`]).forEach(id => { const r = byId[id]; if (r && recipeMain(r) !== 'Other') nearCats.push(recipeMain(r)); });
   }));
   return recipes.filter(r => !exclude.includes(r.id) && !inWeek.has(r.id)).map(r => {
     const occ = (history[r.id] || []).filter(o => !(o.wk === weekKey && o.day === day && o.meal === meal));
@@ -1239,12 +1255,14 @@ function weekMeals(plan, recipeMap) {
   const cells = plan?.cells || {}, mp = plan?.mealPrep, out = [];
   let prepAdded = false;
   DAYS.forEach((day, di) => MEALS.forEach(meal => {
-    const id = cellRecipeId(cells[`${day}-${meal}`]); if (!id || !recipeMap[id]) return;
-    if (mp && meal === 'Lunch' && id === mp.recipeId && (mp.days || []).includes(day)) {
-      if (!prepAdded) { prepAdded = true; out.push({ key: 'mealprep', recipe: recipeMap[id], label: 'Meal prep', di: Math.min(...mp.days.map(d => DAYS.indexOf(d))) }); }
-      return;
-    }
-    out.push({ key: `${day}-${meal}`, recipe: recipeMap[id], label: `${day} ${meal.toLowerCase()}`, di });
+    cellRecipeIds(cells[`${day}-${meal}`]).forEach((id, i) => {
+      if (!recipeMap[id]) return;
+      if (mp && meal === 'Lunch' && id === mp.recipeId && (mp.days || []).includes(day)) {
+        if (!prepAdded) { prepAdded = true; out.push({ key: 'mealprep', recipe: recipeMap[id], label: 'Meal prep', di: Math.min(...mp.days.map(d => DAYS.indexOf(d))) }); }
+        return;
+      }
+      out.push({ key: `${day}-${meal}${i ? '-' + i : ''}`, recipe: recipeMap[id], label: `${day} ${meal.toLowerCase()}`, di });
+    });
   }));
   return out;
 }
@@ -1377,6 +1395,24 @@ function PlanTab({data, update, isDesktop, cook}) {
     setPicker(null); setSearch(''); setSurprise(null);
   }
 
+  // Add a dish alongside what's already planned for this meal (the picker stays open)
+  function addItem(val) {
+    if (!picker) return;
+    const key = `${picker.day}-${picker.meal}`;
+    setCells(c => {
+      const cur = cellItems(c[key]).filter(x => x !== '__OUT__');
+      if (cur.some(x => deepEq(x, val))) return c;
+      return { ...c, [key]: packCell([...cur, val]) };
+    });
+    if (cellRecipeId(val)) markPlanned([val]);
+    setSearch(''); setSurprise(null);
+  }
+  function removeItem(idx) {
+    if (!picker) return;
+    const key = `${picker.day}-${picker.meal}`;
+    setCells(c => { const n = { ...c }; const v = packCell(cellItems(c[key]).filter((_, i) => i !== idx)); if (v === undefined) delete n[key]; else n[key] = v; return n; });
+  }
+
   function openPicker(day, meal) {
     setPicker({day, meal}); setSurprise(null);
     setSearch(cellNote(cells[`${day}-${meal}`]) || '');
@@ -1429,7 +1465,11 @@ function PlanTab({data, update, isDesktop, cook}) {
     if (!mealPrep) return;
     setWeek(p => {
       const n = {...(p.cells||{})};
-      (mealPrep.days||[]).forEach(day => { if(n[`${day}-Lunch`] === mealPrep.recipeId) delete n[`${day}-Lunch`]; });
+      (mealPrep.days||[]).forEach(day => {
+        const k = `${day}-Lunch`, items = cellItems(n[k]), rest = items.filter(x => x !== mealPrep.recipeId);
+        if (rest.length === items.length) return;
+        const v = packCell(rest); if (v === undefined) delete n[k]; else n[k] = v;
+      });
       const np = {...p, cells: n}; delete np.mealPrep; return np;
     });
   }
@@ -1475,7 +1515,7 @@ function PlanTab({data, update, isDesktop, cook}) {
     const v = i > 0 ? cells[`${DAYS[i-1]}-Dinner`] : mealplans[fmtDate(addWeeks(weekStart, -1))]?.cells?.['Fri-Dinner'];
     const id = cellRecipeId(v);
     if (id && recipeMap[id]) return { label: recipeMap[id].name, value: { leftover: id } };
-    const note = cellNote(v);
+    const note = cellNote(cellItems(v)[0]);
     if (note && !/^leftover/i.test(note)) return { label: note, value: { note: 'Leftover ' + note } };
     return null;
   }
@@ -1490,7 +1530,7 @@ function PlanTab({data, update, isDesktop, cook}) {
   function PlanActions() {
     if (weekOffset < 0) return null;
     const showFill = fillable.length > 0 && recipes.length > 1, showUndo = undo && undo.weekKey === weekKey;
-    const showList = Object.values(cells).some(v => cellRecipeId(v) && recipeMap[v]);
+    const showList = Object.values(cells).some(v => cellRecipeIds(v).some(id => recipeMap[id]));
     if (!showFill && !showUndo && !showList && !flash) return null;
     return (<div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center',marginBottom:16}}>
       {showFill && <Btn secondary sm onClick={fillDinners}>{Icon.sparkles} Fill {fillable.length} empty dinner{fillable.length>1?'s':''}</Btn>}
@@ -1564,16 +1604,17 @@ function PlanTab({data, update, isDesktop, cook}) {
   function TodayCard() {
     if (weekOffset !== 0) return null;
     const di = (new Date().getDay() + 1) % 7, day = DAYS[di];
-    const lunchId = cells[`${day}-Lunch`], dinnerId = cells[`${day}-Dinner`];
-    const pick = (new Date().getHours() < 14 && typeof lunchId === 'string' && recipeMap[lunchId]) ? ['Lunch today', recipeMap[lunchId]]
-      : (typeof dinnerId === 'string' && recipeMap[dinnerId]) ? ['Tonight', recipeMap[dinnerId]] : null;
+    const dishes = meal => cellItems(cells[`${day}-${meal}`]).map(itemRecipeId).filter(id => id && recipeMap[id]).map(id => recipeMap[id]);
+    const lunch = dishes('Lunch'), dinner = dishes('Dinner');
+    const pick = (new Date().getHours() < 14 && lunch.length) ? ['Lunch today', lunch] : dinner.length ? ['Tonight', dinner] : null;
     if (!pick) return null;
-    const [label, r] = pick;
+    const [label, rs] = pick, r = rs[0];
     return (<div style={{...S.card,display:'flex',alignItems:'center',gap:12,marginBottom:16,background:'var(--accent-bg)',borderColor:'transparent',padding:'12px 14px'}}>
       <RecipeThumb recipe={r} size={48} />
       <div style={{flex:1,minWidth:0}}>
         <div style={{fontSize:'.72rem',fontWeight:700,textTransform:'uppercase',letterSpacing:'.06em',color:'var(--accent)'}}>{label}</div>
         <div style={{...S.itemName,fontSize:'1rem',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{r.name}</div>
+        {rs.length > 1 && <div style={{...S.itemMeta,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>with {rs.slice(1).map(x => x.name).join(' and ')}</div>}
       </div>
       <Btn primary sm onClick={()=>cook(r.id)}>{Icon.chef} Cook</Btn>
     </div>);
@@ -1583,7 +1624,13 @@ function PlanTab({data, update, isDesktop, cook}) {
   function RecipePickerContent() {
     const isLunch = picker?.meal === 'Lunch';
     const current = cells[`${picker.day}-${picker.meal}`];
-    const currentRecipe = typeof current === 'string' ? recipeMap[current] : null;
+    const items = cellItems(current), filled = items.length > 0 && current !== '__OUT__';
+    const inMeal = new Set(cellRecipeIds(current));
+    // On a planned meal, each recipe row also gets a + to add it alongside
+    const alongside = r => filled && (inMeal.has(r.id)
+      ? <span aria-label="In this meal" style={{color:'var(--success)',display:'flex',padding:6}}>{Icon.check2}</span>
+      : <button aria-label={`Add ${r.name} alongside`} title="Add alongside" onClick={e => { e.stopPropagation(); addItem(r.id); }}
+          style={{...S.iconBtn,width:34,height:34,flexShrink:0,color:'var(--accent)'}}>{Icon.plus}</button>);
     const exactMatch = filtered.some(r => r.name?.trim().toLowerCase() === search.trim().toLowerCase());
     const dayCal = cal[DAYS.indexOf(picker.day)];
     const sugg = search ? [] : suggestFor({ recipes, history, weekKey, day: picker.day, meal: picker.meal, cells, busy: !isLunch && dayCal.busy });
@@ -1597,11 +1644,16 @@ function PlanTab({data, update, isDesktop, cook}) {
             <span style={{color:'var(--text-muted)'}}> · {e.start ? `${fmtTime(e.start)}–${fmtTime(e.end)}` : 'all day'}</span></span>
         </div>)}
       </div>}
-      {currentRecipe && <div style={{...S.card,display:'flex',alignItems:'center',gap:10,marginBottom:14}}>
-        <RecipeThumb recipe={currentRecipe} size={40} radius={8} />
-        <div style={{flex:1,minWidth:0,...S.itemName}}>{currentRecipe.name}</div>
-        <Btn primary sm onClick={()=>{setPicker(null);setSearch('');cook(currentRecipe.id)}}>{Icon.chef} Cook</Btn>
+      {filled && <div style={{...S.card,marginBottom:14,padding:'6px 12px'}}>
+        {items.map((it, idx) => { const rid = itemRecipeId(it), rec = rid && recipeMap[rid]; return (
+          <div key={idx} style={{display:'flex',alignItems:'center',gap:10,padding:'6px 0',borderTop:idx?'1px solid var(--border)':'none'}}>
+            {rec ? <RecipeThumb recipe={rec} size={36} radius={8} /> : <span style={{width:36,height:36,borderRadius:8,background:'var(--accent-bg)',color:'var(--accent)',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>{cellLeftover(it) ? Icon.repeat : Icon.utensils}</span>}
+            <div style={{flex:1,minWidth:0,...S.itemName}}>{itemLabel(it, recipeMap, true)}</div>
+            {rec && <Btn primary sm onClick={()=>{setPicker(null);setSearch('');cook(rec.id)}}>{Icon.chef} Cook</Btn>}
+            {items.length > 1 && <button aria-label={`Remove ${itemLabel(it, recipeMap, true)}`} onClick={() => removeItem(idx)} style={{...S.removeBtn,flexShrink:0}}>{Icon.xSm}</button>}
+          </div>); })}
       </div>}
+      {filled && <p style={{fontSize:'.8rem',color:'var(--text-muted)',margin:'-6px 0 12px'}}>Tap a dish below to swap it in, or <b style={{color:'var(--accent)'}}>+</b> to add it alongside.</p>}
       <div style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:14}}>
         {current && <Btn danger sm onClick={()=>assign(null)}>Clear</Btn>}
         <Btn secondary sm onClick={()=>assign('__OUT__')}>{Icon.utensils} Eating out</Btn>
@@ -1616,8 +1668,17 @@ function PlanTab({data, update, isDesktop, cook}) {
         <div style={{...S.itemRow,cursor:'pointer'}} onClick={addNote}>
           <span style={{width:8,display:'flex',justifyContent:'center',color:'var(--accent)',fontWeight:700}}>+</span>
           <div style={{flex:1,minWidth:0}}>
-            <div style={S.itemName}>Add “{search.trim()}”</div>
+            <div style={S.itemName}>{filled ? `Swap for “${search.trim()}”` : `Add “${search.trim()}”`}</div>
             <div style={S.itemMeta}>Without a recipe</div>
+          </div>
+        </div>
+      )}
+      {search.trim() && !exactMatch && filled && (
+        <div style={{...S.itemRow,cursor:'pointer'}} onClick={() => addItem({ note: search.trim() })}>
+          <span style={{width:8,display:'flex',justifyContent:'center',color:'var(--accent)',fontWeight:700}}>+</span>
+          <div style={{flex:1,minWidth:0}}>
+            <div style={S.itemName}>Add “{search.trim()}” alongside</div>
+            <div style={S.itemMeta}>Keeps what's already planned</div>
           </div>
         </div>
       )}
@@ -1643,7 +1704,8 @@ function PlanTab({data, update, isDesktop, cook}) {
               <div style={{fontFamily:'Lora,Georgia,serif',fontWeight:600,fontSize:'1.2rem',margin:'4px 0'}}>{recipeMap[surprise.id].name}</div>
               {surprise.why && <div style={S.itemMeta}>{surprise.why}</div>}
               <div style={{display:'flex',gap:8,justifyContent:'center',marginTop:12}}>
-                <Btn primary sm onClick={()=>assign(surprise.id)}>Yes, plan it</Btn>
+                <Btn primary sm onClick={()=>assign(surprise.id)}>{filled ? 'Swap it in' : 'Yes, plan it'}</Btn>
+                {filled && !inMeal.has(surprise.id) && <Btn secondary sm onClick={()=>addItem(surprise.id)}>Add alongside</Btn>}
                 <Btn secondary sm onClick={()=>surpriseMe(sugg)}>Another</Btn>
               </div>
             </div>
@@ -1655,6 +1717,7 @@ function PlanTab({data, update, isDesktop, cook}) {
                 <div style={S.itemName}>{sg.recipe.name}</div>
                 {sg.why && <div style={S.itemMeta}>{sg.why}</div>}
               </div>
+              {alongside(sg.recipe)}
             </div>
           ))}
         </div>)}
@@ -1666,6 +1729,7 @@ function PlanTab({data, update, isDesktop, cook}) {
               <div key={h.recipeId} style={{...S.itemRow,cursor:'pointer',padding:'8px 0'}} onClick={()=>assign(h.recipeId)}>
                 <RecipeThumb recipe={recipeMap[h.recipeId]||{name:h.recipeName}} size={36} radius={8} />
                 <div style={{flex:1,minWidth:0}}><div style={S.itemName}>{h.recipeName}</div></div>
+                {recipeMap[h.recipeId] && alongside(recipeMap[h.recipeId])}
               </div>
             ))}
           </div>
@@ -1681,6 +1745,7 @@ function PlanTab({data, update, isDesktop, cook}) {
             <div style={S.itemName}>{r.name}</div>
             {(r.rating>0 || r.lastPlanned) && <div style={{...S.itemMeta,display:'flex',alignItems:'center',gap:6}}><Rating value={r.rating} />{r.rating>0 && r.lastPlanned && '·'}{r.lastPlanned && <span>Last planned {relDate(r.lastPlanned).toLowerCase()}</span>}</div>}
           </div>
+          {alongside(r)}
         </div>
       ))}
     </div>);
@@ -1752,13 +1817,16 @@ function PlanTab({data, update, isDesktop, cook}) {
     return { day, di, date, isToday: weekOffset === 0 && di === todayIdx, isPast: weekOffset < 0 || (weekOffset === 0 && di < todayIdx) };
   });
   function slot(day, meal) {
-    const val = cells[`${day}-${meal}`];
-    if (!val) return null;
-    if (val === '__OUT__') return { icon: Icon.utensils, text: 'Eating out', muted: true };
-    const lo = cellLeftover(val); if (lo) return { icon: Icon.repeat, text: recipeMap[lo]?.name || 'Leftovers', tag: 'Leftovers' };
-    const note = cellNote(val); if (note) return { text: note };
-    const r = cellRecipeId(val) && recipeMap[val]; if (r) return { text: r.name, recipe: r };
-    return null;
+    const items = cellItems(cells[`${day}-${meal}`]);
+    if (!items.length) return null;
+    const first = items[0];
+    if (first === '__OUT__') return { icon: Icon.utensils, text: 'Eating out', muted: true, all: 'Eating out' };
+    const labels = items.map(i => itemLabel(i, recipeMap)).filter(Boolean);
+    if (!labels.length) return null;
+    const extra = labels.slice(1), all = labels.join(' and ');
+    if (cellLeftover(first)) return { icon: Icon.repeat, text: labels[0], tag: 'Leftovers', extra, all };
+    const r = itemRecipeId(first) && recipeMap[first];
+    return { text: labels[0], recipe: r || null, extra, all };
   }
   const weekTitle = weekOffset === 0 ? 'This week' : weekOffset === 1 ? 'Next week' : weekOffset === -1 ? 'Last week' : fmtWeek(weekStart);
   function WeekNav() {
@@ -1798,12 +1866,13 @@ function PlanTab({data, update, isDesktop, cook}) {
               {dayInfo.map(d => {
                 const sl = slot(d.day, meal);
                 return (
-                  <div key={d.day} role="button" tabIndex={0} className="plan-cell" aria-label={`${DAY_FULL[d.di]} ${meal.toLowerCase()}: ${sl ? sl.text : 'empty'}`}
+                  <div key={d.day} role="button" tabIndex={0} className="plan-cell" aria-label={`${DAY_FULL[d.di]} ${meal.toLowerCase()}: ${sl ? sl.all : 'empty'}`}
                     style={{...S.planTableCell, ...(d.isToday && {background:'var(--accent-bg)'})}}
                     onClick={()=>openPicker(d.day,meal)} onKeyDown={e=>slotKey(e,d.day,meal)}>
                     {sl ? <div style={{minWidth:0,maxWidth:'100%',display:'flex',alignItems:'center',gap:5,justifyContent:'center',color:sl.muted?'var(--text-muted)':'var(--text)',opacity:d.isPast?.55:1}}>
                           {sl.icon}<span title={sl.tag} style={{fontSize:'.82rem',fontWeight:sl.recipe?500:400,overflow:'hidden',display:'-webkit-box',WebkitLineClamp:2,WebkitBoxOrient:'vertical'}}>{sl.text}</span></div>
                       : <span className="plan-add" style={{color:'var(--text-muted)',display:'flex'}}>{Icon.plusSm}</span>}
+                    {sl?.extra?.length > 0 && <div style={{fontSize:'.72rem',color:'var(--text-muted)',maxWidth:'100%',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',opacity:d.isPast?.55:1}}>+ {sl.extra.join(', ')}</div>}
                     {meal === 'Dinner' && !d.isPast && <div style={{maxWidth:'100%'}}><CalLine day={cal[d.di]} center /></div>}
                   </div>
                 );
@@ -1845,13 +1914,15 @@ function PlanTab({data, update, isDesktop, cook}) {
           {MEALS.map(meal => {
             const sl = slot(d.day, meal), hasCal = !d.isPast && (cal[d.di].evening.length + cal[d.di].allDay.length) > 0;
             return (
-              <button key={meal} onClick={()=>openPicker(d.day,meal)} aria-label={`${DAY_FULL[d.di]} ${meal.toLowerCase()}: ${sl ? sl.text : 'empty'}${hasCal && meal === 'Dinner' ? '. ' + [...cal[d.di].evening, ...cal[d.di].allDay].map(calText).join(', ') : ''}`}
+              <button key={meal} onClick={()=>openPicker(d.day,meal)} aria-label={`${DAY_FULL[d.di]} ${meal.toLowerCase()}: ${sl ? sl.all : 'empty'}${hasCal && meal === 'Dinner' ? '. ' + [...cal[d.di].evening, ...cal[d.di].allDay].map(calText).join(', ') : ''}`}
                 style={{flex:1,minWidth:0,textAlign:'left',padding:'8px 11px',borderRadius:12,cursor:'pointer',minHeight:56,color:'var(--text)',
                   border: sl ? '1px solid var(--border)' : '1px dashed var(--border)', background: sl ? 'var(--surface)' : 'transparent'}}>
                 <div style={{fontSize:'.64rem',fontWeight:600,textTransform:'uppercase',letterSpacing:'.05em',color:'var(--text-muted)',marginBottom:3,whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{meal}{sl?.tag && ` · ${sl.tag}`}</div>
                 {sl ? <div style={{display:'flex',alignItems:'center',gap:5,fontSize:'.86rem',fontWeight:sl.recipe?500:400,color:sl.muted?'var(--text-muted)':'var(--text)',minWidth:0}}>
                       {sl.icon}<span style={{overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{sl.text}</span></div>
-                  : !(hasCal && meal === 'Dinner') && <div style={{color:'var(--text-muted)',opacity:.55,display:'flex'}}>{Icon.plusSm}</div>}
+                  : null}
+                {sl?.extra?.length > 0 && <div style={{fontSize:'.74rem',color:'var(--text-muted)',marginTop:2,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>+ {sl.extra.join(', ')}</div>}
+                {!sl && !(hasCal && meal === 'Dinner') && <div style={{color:'var(--text-muted)',opacity:.55,display:'flex'}}>{Icon.plusSm}</div>}
                 {meal === 'Dinner' && !d.isPast && <CalLine day={cal[d.di]} />}
               </button>
             );
@@ -2917,8 +2988,8 @@ function SidebarGlance({ data, setTab }) {
     const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() + i);
     const wk = fmtDate(getWeekStart(d)), day = DAYS[(d.getDay() + 1) % 7];
     const v = data.mealplans[wk]?.cells?.[`${day}-Dinner`];
-    const r = cellRecipeId(v) && recipeMap[v], lo = cellLeftover(v);
-    const text = r ? r.name : v === '__OUT__' ? 'Eating out' : lo ? `Leftovers: ${recipeMap[lo]?.name || ''}` : cellNote(v);
+    const first = cellItems(v)[0], r = itemRecipeId(first) && recipeMap[first];
+    const text = cellLabels(v, recipeMap, true).join(' + ');
     return { label: i === 0 ? 'Tonight' : i === 1 ? 'Tomorrow' : DAY_FULL[DAYS.indexOf(day)], text, recipe: r };
   });
   const toBuy = data.shopping.filter(i => !i.checked).length;

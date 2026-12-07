@@ -93,14 +93,14 @@ export function tonightReply(mealplans: Record<string, any>, recipes: Item[], tz
   // The app names each week after its Saturday; on phones ahead of UTC that can be the day before
   const keys = [0, -1, 1].map(o => new Date(sat.getTime() + o * 86400000).toISOString().slice(0, 10));
   const plan = keys.map(k => mealplans?.[k]).find(Boolean);
-  const v = plan?.cells?.[`${DAYS[di]}-Dinner`];
+  const cell = plan?.cells?.[`${DAYS[di]}-Dinner`];
+  const items = (Array.isArray(cell) ? cell : cell ? [cell] : []).filter(Boolean); // a meal can have several dishes
   const name = (id: string) => recipes.find(r => r.id === id)?.name;
-  if (!v) return "Nothing's planned for dinner tonight.";
-  if (v === '__OUT__') return "You're eating out tonight.";
-  if (typeof v === 'string') return name(v) ? `Tonight it's ${name(v)}.` : "Nothing's planned for dinner tonight.";
-  if (v.leftover) return `Tonight it's leftovers${name(v.leftover) ? ': ' + name(v.leftover) : ''}.`;
-  if (v.note) return `Tonight it's ${v.note}.`;
-  return "Nothing's planned for dinner tonight.";
+  if (items[0] === '__OUT__') return "You're eating out tonight.";
+  // deno-lint-ignore no-explicit-any
+  const labels = items.map((v: any) => typeof v === 'string' ? name(v)
+    : v?.leftover ? `leftovers${name(v.leftover) ? ' of ' + name(v.leftover) : ''}` : v?.note).filter(Boolean);
+  return labels.length ? `Tonight it's ${joinWords(labels)}.` : "Nothing's planned for dinner tonight.";
 }
 
 const text = (s: string, status = 200) => new Response(s, { status, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Access-Control-Allow-Origin': '*' } });
