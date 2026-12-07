@@ -78,7 +78,7 @@ const {useState,useEffect,useCallback,useMemo,useRef,createContext,useContext} =
 // ======================== CONFIG ========================
 const SUPABASE_URL = 'https://wvedhcuebfdfkhfvphlb.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_bkeGnvruQEz3MsVDZiJ03g_bhXXDjgC';
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.7.0';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, storageKey: 'kitchen-auth' }
 });
@@ -343,12 +343,25 @@ const MAIN_KEYWORDS = [
   ['Beef', ['beef','steak','mince','brisket','meatball']],
   ['Pork', ['pork','bacon','sausage','ham','chorizo','pancetta','gammon','prosciutto','salami','pepperoni','nduja']],
 ];
+// Plant-based recipes often say "vegan mince" or "seitan sausages": those aren't meat dishes
+const PLANT_RE = /\b(vegan|plant[- ]based|seitan|tofu|tempeh|jackfruit|quorn|meat[- ]?free|meatless|vegetarian|tvp|soya mince|soy mince)\b/;
 function guessMain(r) {
-  const test = text => { text = (text || '').toLowerCase(); for (const [m, kws] of MAIN_KEYWORDS) if (kws.some(k => new RegExp('\\b' + k).test(text))) return m; return null; };
-  // "fish sauce" or "chicken stock" doesn't make it a fish or chicken dish
-  const ings = (r.ingredients || []).map(i => i.name).join(' | ').toLowerCase()
-    .replace(/\b(fish|oyster|chicken|beef|lamb|pork|vegetable|veg|anchovy)\s+(sauce|stock|broth|gravy|bouillon|cubes?|pots?|paste|fat)\b/g, '');
-  return test(r.name) || test(ings);
+  const strip = t => (t || '').toLowerCase()
+    // "fish sauce" or "chicken stock" doesn't make it a fish or chicken dish
+    .replace(/\b(fish|oyster|chicken|beef|lamb|pork|vegetable|veg|anchovy)\s+(sauce|stock|broth|gravy|bouillon|cubes?|pots?|paste|fat)\b/g, '')
+    .replace(/\b(celeriac|cauliflower|cabbage|mushroom|aubergine|squash|beetroot|tofu|tempeh|seitan)\s+steaks?\b/g, '')
+    .replace(/\bsilken tofu\b/g, ''); // blended into sauces, not the main thing
+  const rawIngs = (r.ingredients || []).map(i => i.name).join(' | ');
+  const name = strip(r.name), ings = strip(rawIngs);
+  const plant = PLANT_RE.test((r.name + ' ' + rawIngs).toLowerCase());
+  const test = text => {
+    for (const [m, kws] of MAIN_KEYWORDS) {
+      if (plant && m !== 'Tofu' && m !== 'Tempeh') continue;
+      if (kws.some(k => new RegExp('\\b' + k + '(e?s)?\\b').test(text))) return m;
+    }
+    return null;
+  };
+  return test(name) || test(ings);
 }
 // Recipes saved before main ingredients existed used shop-aisle categories; work theirs out on the fly
 function recipeMain(r) {
@@ -543,6 +556,124 @@ function SiriSettings({ settings, update, settingsOk }) {
     </div>
   </div>);
 }
+// ======================== RECIPE KEEPER IMPORT ========================
+// Reads the .html file from a Recipe Keeper export (recipes marked up with itemprop attributes).
+const RK_TAGS = [[/pasta|tagliatelle|lasagne|spaghetti|penne|orzo|linguine|mac & cheese|macaroni|pasta shells/i, 'Pasta'],
+  [/noodle|udon|soba|ramen|\bpho\b|pad thai/i, 'Noodles'], [/\brice\b|risotto|paella/i, 'Rice'], [/curry|korma|masala|rendang|rogan/i, 'Curry']];
+const RK_MAP = { 'main dish':'Dinner', 'breakfast':'Breakfast', 'lunch':'Lunch', 'dessert':'Dessert', 'pasta':'Pasta', 'curry':'Curry', 'noodle':'Noodles', 'noodles':'Noodles', 'rice':'Rice' };
+function parseRecipeKeeper(htmlText) {
+  const doc = new DOMParser().parseFromString(htmlText, 'text/html');
+  const clean = t => (t || '').replace(/\s+/g, ' ').trim();
+  return [...doc.querySelectorAll('.recipe-details')].map(el => {
+    const prop = n => el.querySelector(`[itemprop="${n}"]`);
+    const meta = n => prop(n)?.getAttribute('content') || '';
+    const text = n => clean(prop(n)?.textContent);
+    const paras = n => { const e = prop(n); if (!e) return []; const ps = [...e.querySelectorAll('p')].map(p => clean(p.textContent)).filter(Boolean); return ps.length ? ps : (e.textContent || '').split(/\n+/).map(clean).filter(Boolean); };
+    const name = text('name') || 'Untitled recipe';
+    const ingredients = paras('recipeIngredients').map(splitIngredient).filter(i => i.name);
+    const notes = [];
+    const y = text('recipeYield');
+    const ym = y.match(/^(?:serves\s+)?(\d+(?:\s*[-–]\s*\d+)?\+?)(?:\s*(?:portions?|servings?|people))?$/i);
+    if (y && !ym) notes.push((/^makes\b/i.test(y) ? '' : 'Makes ') + y);
+    const srcEl = prop('recipeSource'), link = srcEl?.querySelector('a')?.getAttribute('href') || '', srcText = clean(srcEl?.textContent);
+    const source = /^https?:\/\//i.test(link) ? link : /^https?:\/\/\S+$/i.test(srcText) ? srcText : '';
+    if (!source && srcText) notes.push('From ' + srcText);
+    const own = paras('recipeNotes').join('\n'); if (own) notes.push(own);
+    const tags = new Set();
+    [text('recipeCourse'), ...[...el.querySelectorAll('[itemprop="recipeCategory"]')].map(m => m.getAttribute('content'))]
+      .forEach(c => { const t = RK_MAP[(c || '').toLowerCase().trim()]; if (t) tags.add(t); });
+    RK_TAGS.forEach(([re, t]) => { if (re.test(name)) tags.add(t); });
+    const rec = {
+      name, servings: ym ? ym[1].replace(/\s+/g, '') : '',
+      prepTime: isoDuration(meta('prepTime')), cookTime: isoDuration(meta('cookTime')),
+      category: guessMain({ name, ingredients }) || 'Other', tags: TAGS.filter(t => tags.has(t)),
+      ingredients: ingredients.length ? ingredients : [{ name:'', qty:'' }],
+      method: paras('recipeDirections').map(t => t.replace(/^(?:step\s*)?\d+\s*[.):-]\s*/i, '')).filter(Boolean),
+      ...(source ? { source } : {}), ...(notes.length ? { notes: notes.join('\n') } : {}),
+      ...(meta('recipeIsFavourite') === 'True' ? { rating: 5 } : +meta('recipeRating') > 0 ? { rating: +meta('recipeRating') } : {}),
+    };
+    if (!rec.method.length) rec.method = [''];
+    const img = el.querySelector('img.recipe-photo, img.recipe-photos')?.getAttribute('src') || '';
+    return { rec, photo: img ? img.split('/').pop() : null };
+  });
+}
+const normName = n => (n || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+function RecipeKeeperImport({ recipes, update }) {
+  const [items, setItems] = useState(null); // [{rec, photo, dup, on}]
+  const [photos, setPhotos] = useState({}); // file name -> File
+  const [busy, setBusy] = useState(null), [msg, setMsg] = useState(null);
+  async function pickFile(e) {
+    const file = e.target.files && e.target.files[0]; e.target.value = '';
+    if (!file) return;
+    setMsg(null);
+    try {
+      const parsed = parseRecipeKeeper(await file.text());
+      if (!parsed.length) { setMsg({ ok:false, text:"Couldn't find any Recipe Keeper recipes in that file." }); return; }
+      const names = new Set(recipes.map(r => normName(r.name))), srcs = new Set(recipes.map(r => r.source).filter(Boolean));
+      setItems(parsed.map(x => { const dup = names.has(normName(x.rec.name)) || (x.rec.source && srcs.has(x.rec.source)); return { ...x, dup, on: !dup }; }));
+      setPhotos({});
+    } catch(err) { setMsg({ ok:false, text:"That file couldn't be read." }); }
+  }
+  function pickPhotos(e) {
+    const add = {}; [...(e.target.files || [])].forEach(f => add[f.name] = f); e.target.value = '';
+    setPhotos(p => ({ ...p, ...add }));
+  }
+  async function run() {
+    const chosen = items.filter(x => x.on);
+    let done = 0, withPhoto = 0, photoFail = null;
+    const out = [];
+    for (const x of chosen) {
+      const rec = { ...x.rec, id: genId(), createdAt: new Date().toISOString() };
+      const f = x.photo && photos[x.photo];
+      if (f && !photoFail) {
+        setBusy(`Uploading photos: ${++done} of ${chosen.filter(c => c.photo && photos[c.photo]).length}…`);
+        try { rec.image = await uploadPhoto(f); withPhoto++; } catch(err) { photoFail = photoError(err); }
+      }
+      out.push(rec);
+    }
+    update('recipes', rs => [...rs, ...out]);
+    setBusy(null); setItems(null); setPhotos({});
+    setMsg({ ok: true, text: `Imported ${out.length} recipe${out.length !== 1 ? 's' : ''}${withPhoto ? `, ${withPhoto} with photos` : ''}.`
+      + (photoFail ? ` Photos stopped: ${photoFail.sql ? 'photo storage isn’t set up yet (see Add a photo in any recipe).' : photoFail.text}` : '') });
+  }
+  const status = msg && <div role="status" style={{fontSize:'.82rem',margin:'8px 0',padding:'8px 12px',borderRadius:10,background:msg.ok?'var(--success-bg)':'var(--danger-bg)',color:msg.ok?'var(--success)':'var(--danger)'}}>{msg.text}</div>;
+  if (!items) return (<div>
+    <p style={helpText}>Bring in recipes from a Recipe Keeper export: choose the .html file from the export.</p>
+    {status}
+    <label style={{...S.btn,...S.btnSecondary,...S.btnSm}}><input type="file" accept=".html,.htm,text/html" onChange={pickFile} style={{display:'none'}} />{Icon.plus} Choose export file</label>
+  </div>);
+  const chosen = items.filter(x => x.on), dups = items.filter(x => x.dup).length;
+  const wantPhotos = chosen.filter(x => x.photo), gotPhotos = wantPhotos.filter(x => photos[x.photo]).length;
+  const setAll = on => setItems(it => it.map(x => ({ ...x, on: on && !x.dup })));
+  return (<div>
+    <p style={helpText}>Found {items.length} recipes{dups ? `. ${dups} you already have ${dups > 1 ? 'are' : 'is'} unticked` : ''}.</p>
+    <div style={{display:'flex',gap:12,marginBottom:6}}>
+      <button style={{...S.btnGhost,padding:0,fontSize:'.8rem'}} onClick={() => setAll(true)}>Select all</button>
+      <button style={{...S.btnGhost,padding:0,fontSize:'.8rem'}} onClick={() => setAll(false)}>Select none</button>
+    </div>
+    <div style={{maxHeight:240,overflowY:'auto',border:'1px solid var(--border)',borderRadius:12,padding:'2px 12px',marginBottom:12}}>
+      {items.map((x, i) => (
+        <div key={i} style={{...S.checkRow,cursor:'pointer',padding:'8px 0'}} onClick={() => setItems(it => it.map((y, j) => j === i ? { ...y, on: !y.on } : y))}>
+          <span style={{...S.checkbox, ...(x.on && S.checkboxOn)}}>{x.on && Icon.check}</span>
+          <div style={{flex:1,minWidth:0}}>
+            <div style={{...S.itemName,fontSize:'.86rem'}}>{x.rec.name}</div>
+            <div style={S.itemMeta}>{[x.dup && 'Already in your recipes', x.rec.category !== 'Other' && x.rec.category, ...x.rec.tags, x.photo && 'photo'].filter(Boolean).join(' · ')}</div>
+          </div>
+        </div>
+      ))}
+    </div>
+    {wantPhotos.length > 0 && <div style={{...S.card,padding:'12px 14px',marginBottom:12}}>
+      <p style={{...helpText,marginBottom:8}}>{wantPhotos.length} of these have photos, in the export's <b>images</b> folder. To include them, choose all the files in that folder (optional).</p>
+      <label style={{...S.btn,...S.btnSecondary,...S.btnSm}}><input type="file" accept="image/*" multiple onChange={pickPhotos} style={{display:'none'}} />{Icon.camera} Choose photos</label>
+      {Object.keys(photos).length > 0 && <span style={{fontSize:'.8rem',color:'var(--text-muted)',marginLeft:10}}>{gotPhotos} of {wantPhotos.length} matched</span>}
+    </div>}
+    {busy ? <p style={{...helpText,color:'var(--text)'}}>{busy}</p> : <div style={{display:'flex',gap:8}}>
+      <Btn primary sm onClick={run} disabled={!chosen.length}>Import {chosen.length} recipe{chosen.length !== 1 ? 's' : ''}</Btn>
+      <Btn secondary sm onClick={() => { setItems(null); setPhotos({}); }}>Cancel</Btn>
+    </div>}
+  </div>);
+}
+
 function SettingsSheet({ open, onClose, session, sync, syncNow, data, update, settingsOk }) {
   const [theme, setTheme] = useState(() => { try { return localStorage.getItem('kitchen_theme') || 'auto'; } catch(e) { return 'auto'; } });
   function pickTheme(t) { setTheme(t); try { t === 'auto' ? localStorage.removeItem('kitchen_theme') : localStorage.setItem('kitchen_theme', t); } catch(e) {} applyTheme(t); }
@@ -566,6 +697,8 @@ function SettingsSheet({ open, onClose, session, sync, syncNow, data, update, se
       <CalendarSettings settings={data?.settings} update={update} settingsOk={settingsOk} />
       <div style={{...S.sectionTitle,marginTop:22}}>Siri</div>
       <SiriSettings settings={data?.settings} update={update} settingsOk={settingsOk} />
+      <div style={{...S.sectionTitle,marginTop:22}}>Import recipes</div>
+      <RecipeKeeperImport recipes={data?.recipes || []} update={update} />
       <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginTop:18}}>
         <Btn danger sm onClick={() => sb.auth.signOut()}>{Icon.logout} Log out</Btn>
         <span style={{fontSize:'.75rem',color:'var(--text-muted)'}}>Our Kitchen v{APP_VERSION}</span>
@@ -1763,7 +1896,7 @@ function splitIngredient(line) {
   const t = plainText(line);
   const m = ING_RE.exec(t);
   const cap = s => s ? s[0].toUpperCase() + s.slice(1) : s;
-  return m ? { qty: m[1].replace(/\s+/g, ' ').trim(), name: cap(m[2].trim()) } : { qty: '', name: cap(t) };
+  return m ? { qty: m[1].replace(/\s+/g, ' ').trim(), name: cap(m[2].replace(/^\([^)]*\)\s*/, '').trim()) } : { qty: '', name: cap(t) };
 }
 function flattenSteps(ins) {
   if (!ins) return [];
@@ -2043,7 +2176,7 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared}) {
         style={{width:'100%',maxHeight:220,objectFit:'cover',borderRadius:12,marginBottom:14,display:'block',background:'var(--border)'}} />}
       <Btn primary style={{width:'100%',padding:'14px',fontSize:'1rem',marginBottom:16}} onClick={()=>{setView(null);cook(recipe.id)}}>{Icon.chef} Start cooking</Btn>
       <div style={{display:'flex',alignItems:'center',gap:6,flexWrap:'wrap'}}>
-        <span style={{...S.tag,background:(MAIN_COLORS[recipeMain(recipe)]||MAIN_COLORS.Other)+'24',color:MAIN_COLORS[recipeMain(recipe)]||MAIN_COLORS.Other}}>{recipeMain(recipe)}</span>
+        {recipeMain(recipe) !== 'Other' && <span style={{...S.tag,background:(MAIN_COLORS[recipeMain(recipe)]||MAIN_COLORS.Other)+'24',color:MAIN_COLORS[recipeMain(recipe)]||MAIN_COLORS.Other}}>{recipeMain(recipe)}</span>}
         {(recipe.tags||[]).filter(t => TAGS.includes(t)).map(t => <span key={t} style={S.tag}>{t}</span>)}
       </div>
       <div style={{display:'flex',gap:16,flexWrap:'wrap',margin:'12px 0 4px'}}>
