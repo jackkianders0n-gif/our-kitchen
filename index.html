@@ -41,6 +41,7 @@ button:focus-visible,a:focus-visible,[role=button]:focus-visible{outline:2px sol
 .hscroll{scrollbar-width:none}.hscroll::-webkit-scrollbar{display:none}
 .plan-cell:hover{box-shadow:inset 0 0 0 2px var(--accent)}
 .plan-add{opacity:.35;transition:opacity .15s}.plan-cell:hover .plan-add{opacity:1}
+.side-row:hover{background:var(--bg)!important}
 input[type=search]::-webkit-search-cancel-button{opacity:.5}
 html,body{height:100%}
 body{background:var(--bg);color:var(--text);font-family:'DM Sans',system-ui,sans-serif;
@@ -201,8 +202,8 @@ function useMediaQuery(query) {
 const S = {
   tabBar: { position:'fixed',bottom:0,left:0,right:0,background:'var(--surface)',borderTop:'1px solid var(--border)',display:'flex',zIndex:50,
     paddingBottom:'env(safe-area-inset-bottom,0px)',paddingLeft:'max(16px,env(safe-area-inset-left,0px))',paddingRight:'max(16px,env(safe-area-inset-right,0px))' },
-  tabBarDesktop: { position:'static',flexDirection:'column',width:'var(--sidebar-w)',minWidth:'var(--sidebar-w)',borderTop:'none',borderRight:'1px solid var(--border)',
-    padding:'12px 0',gap:2,background:'var(--surface)',height:'100%',overflow:'auto' },
+  tabBarDesktop: { position:'static',flexDirection:'column',width:'var(--sidebar-w)',minWidth:'var(--sidebar-w)',borderTop:'none',
+    padding:'12px 0',gap:2,background:'var(--surface)',flexShrink:0 },
   tabBtn: { flex:1,display:'flex',flexDirection:'column',alignItems:'center',gap:2,padding:'8px 4px 6px',background:'none',border:'none',cursor:'pointer',
     color:'var(--text-muted)',fontSize:'.65rem',fontFamily:'DM Sans,system-ui',fontWeight:500,letterSpacing:'.02em',textTransform:'uppercase',transition:'color .15s' },
   tabBtnDesktop: { flex:'none',flexDirection:'row',justifyContent:'flex-start',gap:10,padding:'10px 20px',fontSize:'.8rem',borderRadius:0,letterSpacing:'.01em' },
@@ -330,10 +331,12 @@ function LogoMark({ size = 28 }) {
 }
 
 // ======================== RECIPE TYPES ========================
-const MAINS = ['Chicken','Beef','Pork','Lamb','Fish & seafood','Vegetarian','Vegan','Other'];
-const MAIN_COLORS = { Chicken:'#C9962E', Beef:'#B5533C', Pork:'#CF7A6B', Lamb:'#8E6448', 'Fish & seafood':'#4F86B5', Vegetarian:'#5E9463', Vegan:'#3F7F4E', Other:'#968A7F' };
-const TAGS = ['Quick','Pasta','Rice','Noodles','Soup','Salad','Curry','Spicy','Comfort food','Healthy','Batch cook','Lunch','Breakfast','Dessert'];
+const MAINS = ['Chicken','Beef','Pork','Lamb','Fish & seafood','Tofu','Tempeh','Other'];
+const MAIN_COLORS = { Chicken:'#C9962E', Beef:'#B5533C', Pork:'#CF7A6B', Lamb:'#8E6448', 'Fish & seafood':'#4F86B5', Tofu:'#6F9A5E', Tempeh:'#A07A45', Other:'#968A7F' };
+const TAGS = ['Quick','Dinner','Lunch','Breakfast','Dessert','Italian','Indian','Chinese','Thai','Greek','Portuguese','Pasta','Rice','Noodles','Curry','Spicy','Comfort food','Healthy','Batch cook'];
 const MAIN_KEYWORDS = [
+  ['Tofu', ['tofu']],
+  ['Tempeh', ['tempeh']],
   ['Fish & seafood', ['salmon','cod','haddock','tuna','prawn','shrimp','fish','mackerel','sea bass','crab','mussel','scallop','squid','hake','trout']],
   ['Chicken', ['chicken','turkey']],
   ['Lamb', ['lamb']],
@@ -342,13 +345,15 @@ const MAIN_KEYWORDS = [
 ];
 function guessMain(r) {
   const test = text => { text = (text || '').toLowerCase(); for (const [m, kws] of MAIN_KEYWORDS) if (kws.some(k => new RegExp('\\b' + k).test(text))) return m; return null; };
-  return test(r.name) || test((r.ingredients || []).map(i => i.name).join(' | '));
+  // "fish sauce" or "chicken stock" doesn't make it a fish or chicken dish
+  const ings = (r.ingredients || []).map(i => i.name).join(' | ').toLowerCase()
+    .replace(/\b(fish|oyster|chicken|beef|lamb|pork|vegetable|veg|anchovy)\s+(sauce|stock|broth|gravy|bouillon|cubes?|pots?|paste|fat)\b/g, '');
+  return test(r.name) || test(ings);
 }
 // Recipes saved before main ingredients existed used shop-aisle categories; work theirs out on the fly
 function recipeMain(r) {
   if (MAINS.includes(r.category)) return r.category;
   const g = guessMain(r); if (g) return g;
-  if (r.category === 'Fruit & Veg' || (r.ingredients || []).length >= 3) return 'Vegetarian';
   return 'Other';
 }
 function recipeMins(r) {
@@ -930,6 +935,8 @@ function suggestFor({ recipes, history, weekKey, day, meal, cells, exclude = [],
     }
     if (rating) { score += (rating - 3) * 12; if (rating >= 4) why.unshift(rating === 5 ? 'A favourite' : 'Rated 4 stars'); }
     if (atMeal) score += 8; else if (atOther >= 2) score -= 10;
+    const tags = r.tags || [], other = meal === 'Lunch' ? 'Dinner' : 'Lunch';
+    if (tags.includes(meal)) score += 8; else if (tags.includes(other)) score -= 15;
     if (occ.length >= 4) why.push('A regular');
     score += Math.min(occ.length, 8);
     score -= nearCats.filter(c => c === recipeMain(r)).length * 6;
@@ -1927,7 +1934,7 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared}) {
     if (origImage.current && origImage.current !== form.image) removePhoto(origImage.current);
     const rec = {
       name:form.name.trim(), servings:form.servings||'4', prepTime:form.prepTime||'', cookTime:form.cookTime||'',
-      category:form.category||'Other', tags:form.tags||[],
+      category:form.category||'Other', tags:(form.tags||[]).filter(t => TAGS.includes(t)),
       ...(form.source ? {source:form.source} : {}), ...(form.image ? {image:form.image} : {}),
       ingredients:form.ingredients.filter(i=>i.name.trim()).map(i=>({name:i.name.trim(),qty:i.qty.trim()})),
       method:form.method.filter(s=>s.trim()),
@@ -2037,7 +2044,7 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared}) {
       <Btn primary style={{width:'100%',padding:'14px',fontSize:'1rem',marginBottom:16}} onClick={()=>{setView(null);cook(recipe.id)}}>{Icon.chef} Start cooking</Btn>
       <div style={{display:'flex',alignItems:'center',gap:6,flexWrap:'wrap'}}>
         <span style={{...S.tag,background:(MAIN_COLORS[recipeMain(recipe)]||MAIN_COLORS.Other)+'24',color:MAIN_COLORS[recipeMain(recipe)]||MAIN_COLORS.Other}}>{recipeMain(recipe)}</span>
-        {(recipe.tags||[]).map(t => <span key={t} style={S.tag}>{t}</span>)}
+        {(recipe.tags||[]).filter(t => TAGS.includes(t)).map(t => <span key={t} style={S.tag}>{t}</span>)}
       </div>
       <div style={{display:'flex',gap:16,flexWrap:'wrap',margin:'12px 0 4px'}}>
         {recipe.servings && <span style={{fontSize:'.82rem',color:'var(--text-muted)',display:'inline-flex',alignItems:'center',gap:5}}>{Icon.users}<strong style={{color:'var(--text)',fontWeight:600}}>{recipe.servings}</strong> servings</span>}
@@ -2770,6 +2777,40 @@ function App() {
   return <MainApp session={session} tab={tab} setTab={setTab} />;
 }
 
+// Desktop sidebar: the next few dinners and the shopping list, at a glance
+function SidebarGlance({ data, setTab }) {
+  const recipeMap = useMemo(() => { const m = {}; data.recipes.forEach(r => m[r.id] = r); return m; }, [data.recipes]);
+  const days = [0, 1, 2, 3].map(i => {
+    const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() + i);
+    const wk = fmtDate(getWeekStart(d)), day = DAYS[(d.getDay() + 1) % 7];
+    const v = data.mealplans[wk]?.cells?.[`${day}-Dinner`];
+    const r = cellRecipeId(v) && recipeMap[v], lo = cellLeftover(v);
+    const text = r ? r.name : v === '__OUT__' ? 'Eating out' : lo ? `Leftovers: ${recipeMap[lo]?.name || ''}` : cellNote(v);
+    return { label: i === 0 ? 'Tonight' : i === 1 ? 'Tomorrow' : DAY_FULL[DAYS.indexOf(day)], text, recipe: r };
+  });
+  const toBuy = data.shopping.filter(i => !i.checked).length;
+  const head = { fontSize:'.68rem', fontWeight:700, textTransform:'uppercase', letterSpacing:'.07em', color:'var(--text-muted)', padding:'0 10px', margin:'0 0 6px' };
+  const rowBtn = { display:'flex', alignItems:'center', gap:10, width:'100%', padding:'7px 10px', border:'none', background:'transparent', borderRadius:10, cursor:'pointer', textAlign:'left', fontFamily:'inherit', color:'var(--text)' };
+  return (<div style={{padding:'18px 8px 8px',borderTop:'1px solid var(--border)',margin:'14px 10px 0'}}>
+    <div style={head}>Coming up</div>
+    {days.map(d => (
+      <button key={d.label} className="side-row" style={rowBtn} onClick={() => setTab('plan')}>
+        {d.recipe ? <RecipeThumb recipe={d.recipe} size={30} radius={8} />
+          : <span style={{width:30,height:30,borderRadius:8,border:'1.5px dashed var(--border)',flexShrink:0}} />}
+        <span style={{minWidth:0}}>
+          <span style={{display:'block',fontSize:'.7rem',color:'var(--text-muted)',fontWeight:600}}>{d.label}</span>
+          <span style={{display:'block',fontSize:'.84rem',fontWeight:d.text?500:400,color:d.text?'var(--text)':'var(--text-muted)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{d.text || 'Nothing planned'}</span>
+        </span>
+      </button>
+    ))}
+    <div style={{...head,marginTop:16}}>Shopping</div>
+    <button className="side-row" style={rowBtn} onClick={() => setTab('list')}>
+      <span style={{width:30,height:30,borderRadius:8,background:'var(--accent-bg)',color:'var(--accent)',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>{Icon.cart}</span>
+      <span style={{fontSize:'.84rem',fontWeight:500}}>{toBuy ? `${toBuy} thing${toBuy > 1 ? 's' : ''} to buy` : 'List is empty'}</span>
+    </button>
+  </div>);
+}
+
 function MainApp({session, tab, setTab}) {
   const {data, update, sync, syncNow, settingsOk} = useKitchenData(session.user.id);
   const [showSettings, setShowSettings] = useState(false);
@@ -2813,6 +2854,7 @@ function MainApp({session, tab, setTab}) {
             </div>
           </div>
           <TabBar tab={tab} setTab={setTab} isDesktop={true} />
+          <div style={{flex:1,minHeight:0,overflowY:'auto'}}><SidebarGlance data={data} setTab={setTab} /></div>
           <div style={{marginTop:'auto',padding:'10px 10px',borderTop:'1px solid var(--border)'}}>
             <button style={{...S.btnGhost,display:'flex',alignItems:'center',gap:10,width:'100%',padding:'8px 10px'}} onClick={()=>setShowSettings(true)}>{Icon.settings} Settings</button>
           </div>
