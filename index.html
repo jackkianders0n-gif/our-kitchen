@@ -78,7 +78,7 @@ const {useState,useEffect,useCallback,useMemo,useRef,createContext,useContext} =
 // ======================== CONFIG ========================
 const SUPABASE_URL = 'https://wvedhcuebfdfkhfvphlb.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_bkeGnvruQEz3MsVDZiJ03g_bhXXDjgC';
-const APP_VERSION = '1.10.0';
+const APP_VERSION = '1.11.0';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, storageKey: 'kitchen-auth' }
 });
@@ -100,8 +100,8 @@ const CATEGORY_KEYWORDS = {
   'Dairy': ['milk','cheese','butter','yogurt','yoghurt','cream','creme fraiche','egg','margarine','spread','cheddar','mozzarella','parmesan','brie','camembert','gouda','feta','halloumi','mascarpone','ricotta','quark','skyr','fromage'],
   'Bakery': ['bread','roll','baguette','croissant','muffin','cake','pastry','scone','wrap','pitta','naan','bagel','brioche','sourdough','crumpet','pancake','waffle','tortilla','ciabatta','focaccia','hot cross'],
   'Frozen': ['frozen','ice cream','pizza','fish finger','nugget','lolly','sorbet','gelato','frozen veg','frozen fruit','potato waffle','garlic bread'],
-  'Drinks': ['water','juice','squash','cola','coke','pepsi','lemonade','tonic','beer','wine','spirit','coffee','tea bag','oat milk','almond milk','soy milk','coconut milk','smoothie','kombucha','prosecco','gin','vodka','rum','whisky','cider','ale','lager','sparkling','fizzy','cordial'],
-  'Cupboard': ['pasta','rice','noodle','cereal','oat','porridge','sugar','salt','pepper','oil','vinegar','sauce','ketchup','mustard','mayo','mayonnaise','stock','gravy','spice','cumin','paprika','turmeric','cinnamon','tin','can','soup','baked bean','chopped tomato','coconut','nut','seed','honey','jam','marmalade','peanut butter','chocolate','biscuit','crisp','snack','cracker','flour','couscous','quinoa','soy sauce','worcester','tabasco','sriracha','chutney','pickle','olive','caper','passata','pesto','curry paste','dried'],
+  'Drinks': ['water','juice','squash','cola','coke','pepsi','lemonade','tonic','beer','wine','spirit','coffee','tea bag','oat milk','almond milk','soy milk','smoothie','kombucha','prosecco','gin','vodka','rum','whisky','cider','ale','lager','sparkling','fizzy','cordial'],
+  'Cupboard': ['pasta','rice','noodle','cereal','oat','porridge','sugar','salt','pepper','oil','vinegar','sauce','ketchup','mustard','mayo','mayonnaise','stock','gravy','spice','cumin','paprika','turmeric','cinnamon','tin','can','soup','baked bean','chopped tomato','coconut','nut','seed','honey','jam','marmalade','peanut butter','chocolate','biscuit','crisp','snack','cracker','flour','couscous','quinoa','soy sauce','worcester','tabasco','sriracha','chutney','pickle','olive','caper','passata','pesto','curry paste','dried','coconut milk','black pepper','stock cube','stock pot','tomato puree','tomato paste','garlic puree','ginger paste'],
   'Household': ['soap','detergent','washing','fabric','bleach','cleaner','sponge','cloth','bin bag','kitchen roll','toilet roll','tissue','foil','cling film','bag','battery','candle','air freshener','dishwash','rinse aid','hand wash','shower','shampoo','conditioner','toothpaste','deodorant','razor'],
 };
 
@@ -148,12 +148,14 @@ const restockItem = (i, date) => clearStock((i.purchases || []).includes(date) ?
 
 // Keywords match at the start of a word, so "gin" doesn't match "original"
 const kwMatch = (lower, kw) => { let i = lower.indexOf(kw); while (i >= 0) { if (i === 0 || !/[a-z]/.test(lower[i-1])) return true; i = lower.indexOf(kw, i + 1); } return false; };
+// The longest matching keyword wins, so "chopped tomatoes" is Cupboard rather than Fruit & Veg
 function guessCategory(name) {
   const lower = name.toLowerCase();
+  let best = 'Other', len = 0;
   for (const [cat, keywords] of Object.entries(CATEGORY_KEYWORDS)) {
-    if (keywords.some(kw => kwMatch(lower, kw))) return cat;
+    for (const kw of keywords) if (kw.length > len && kwMatch(lower, kw)) { best = cat; len = kw.length; }
   }
-  return 'Other';
+  return best;
 }
 
 // Reads item names from pasted order confirmations / receipts. Handles "£4.30", "£ 4.30" and
@@ -1283,7 +1285,7 @@ function weekMeals(plan, recipeMap) {
   (plan?.snacks || []).forEach(s => {
     const r = s.recipeId ? recipeMap[s.recipeId] : null;
     if (r) out.push({ key: 'snack-' + s.id, recipe: r, label: 'Snack', di: 7 });
-    else if (!s.recipeId && s.name) out.push({ key: 'snack-' + s.id, recipe: { name: s.name, ingredients: [{ name: s.name, qty: '' }] }, label: 'Snack', di: 7 });
+    else if (!s.recipeId && s.name) out.push({ key: 'snack-' + s.id, recipe: { name: s.name, fromName: 'Snacks', ingredients: [{ name: s.name, qty: '' }] }, label: 'Snack', di: 7 });
   });
   return out;
 }
@@ -1293,7 +1295,7 @@ function combineIngredients(meals) {
     if (!ing.name || !ing.name.trim()) return;
     const k = ingKey(ing.name);
     if (!map.has(k)) map.set(k, { key: k, name: ing.name.split(',')[0].replace(/\(.*?\)/g,'').trim(), qtys: [], from: [] });
-    const e = map.get(k); e.qtys.push(ing.qty); if (!e.from.includes(m.recipe.name)) e.from.push(m.recipe.name);
+    const e = map.get(k), src = m.recipe.fromName || m.recipe.name; e.qtys.push(ing.qty); if (!e.from.includes(src)) e.from.push(src);
   }));
   return [...map.values()].map(e => ({ ...e, qty: combineQty(e.qtys) }));
 }
@@ -2923,6 +2925,36 @@ function PantryTab({data, update, isDesktop}) {
   </div>);
 }
 
+// Ingredients for the meals coming up (the rest of this week and next week) that aren't on the list
+// yet, haven't just been bought and aren't in the pantry. Shown as suggestions on the shopping list.
+function planNeeds({ mealplans, recipes, shopping, inventory }, now = new Date()) {
+  const recipeMap = {}; recipes.forEach(r => recipeMap[r.id] = r);
+  const ws = getWeekStart(now), todayIdx = (now.getDay() + 1) % 7;
+  const meals = [
+    ...weekMeals(mealplans[fmtDate(ws)], recipeMap).filter(m => m.di >= todayIdx),
+    ...weekMeals(mealplans[fmtDate(addWeeks(ws, 1))], recipeMap).map(m => ({ ...m, key: 'next-' + m.key })),
+  ];
+  if (!meals.length) return { items: [], have: [] };
+  const listed = new Set(shopping.filter(i => !isHist(i)).map(i => ingKey(i.name)));
+  const hist = new Map(shopping.filter(isHist).map(i => [ingKey(i.name), i]));
+  const today = localDate(now), items = [], have = [];
+  combineIngredients(meals).forEach(it => {
+    if (STAPLES.has(it.key) || listed.has(it.key)) return;
+    const h = hist.get(it.key), lastH = h?.bought?.length ? [...h.bought].sort().pop() : null;
+    const words = nameWords(it.name);
+    // In the pantry and bought recently (an exact name, or e.g. "British Red Onions 1kg" for "red onions")
+    const inv = inventory.find(p => stockOf(p) === 'in' && (ingKey(p.name) === it.key || ingredientUses(it.name, nameWords(p.name)) && words.length));
+    const invLast = inv ? lastBought(inv) : null;
+    const fresh = d => d && daysBetween(parseDate(d), parseDate(today)) <= 4;
+    const pantryHas = inv && invLast && (() => { const r = calcRestock(inv.purchases); return r ? !r.isOverdue : daysBetween(parseDate(invLast), parseDate(today)) <= 7; })();
+    const category = (inv && inv.category !== 'Other' && inv.category) || (h && h.category !== 'Other' && h.category) || guessCategory(it.name);
+    if (fresh(lastH)) { have.push({ ...it, why: `bought ${relDate(lastH).toLowerCase()}` }); return; }
+    if (pantryHas) { have.push({ ...it, why: 'in the pantry' }); return; }
+    items.push({ ...it, category });
+  });
+  return { items, have };
+}
+
 // ======================== SHOPPING TAB ========================
 function ShopItemSheet({ item, onClose, onSave, onMove, onDelete }) {
   const [name, setName] = useState(item.name);
@@ -2953,6 +2985,9 @@ function ShoppingTab({data, update, isDesktop}) {
   const [which, setWhich] = useState('main');
   const [editId, setEditId] = useState(null);
   const [moreSugg, setMoreSugg] = useState(false);
+  const [morePlan, setMorePlan] = useState(false);
+  const [showHave, setShowHave] = useState(false);
+  const [planHidden, setPlanHidden] = useState(() => { try { return JSON.parse(localStorage.getItem('kitchen_plan_hidden')) || {}; } catch(e) { return {}; } });
   const [flash, setFlash] = useFlash();
   const [hidden, setHidden] = useState(() => { try { return JSON.parse(localStorage.getItem('kitchen_shop_hidden')) || {}; } catch(e) { return {}; } });
 
@@ -2967,7 +3002,12 @@ function ShoppingTab({data, update, isDesktop}) {
     return { groups, checked: mine.filter(i => i.checked) };
   }, [shopping, which]);
   const cands = useMemo(() => shopCandidates(shopping, inventory), [shopping, inventory]);
-  const suggestions = useMemo(() => dueSuggestions(cands, shopping).filter(s => hidden[s.key] !== suggKey(s)), [cands, shopping, hidden]);
+  const fromPlan = useMemo(() => planNeeds(data), [data.mealplans, data.recipes, shopping, inventory]);
+  const planWeek = fmtDate(getWeekStart());
+  const planItems = fromPlan.items.filter(it => !(planHidden[planWeek] || []).includes(it.key));
+  const planKeys = new Set(planItems.map(i => i.key));
+  const suggestions = useMemo(() => dueSuggestions(cands, shopping).filter(s => hidden[s.key] !== suggKey(s)), [cands, shopping, hidden])
+    .filter(s => !planKeys.has(s.key));
   const q = newName.trim().toLowerCase();
   const openKeys = new Set(mine.filter(i => !i.checked).map(i => ingKey(i.name)));
   const matches = q ? cands.filter(c => kwMatch(c.name.toLowerCase(), q) && !openKeys.has(c.key) && c.name.toLowerCase() !== q).slice(0, 5) : [];
@@ -3034,6 +3074,17 @@ function ShoppingTab({data, update, isDesktop}) {
     const next = { ...hidden, [s.key]: suggKey(s) };
     setHidden(next); try { localStorage.setItem('kitchen_shop_hidden', JSON.stringify(next)); } catch(e) {}
   }
+  function addFromPlan(list) {
+    const fresh = list.filter(it => !openKeys.has(it.key));
+    update('shopping', l => [...l, ...fresh.map(it => ({ id:genId(), name:it.name, qty:it.qty || '', category:it.category, checked:false, fromRecipe:it.from.join(', '), addedAt:new Date().toISOString() }))]);
+    if (fresh.length > 1) setFlash({ msg: `Added ${fresh.length} items for your meals` });
+  }
+  function hidePlanItem(it) {
+    // "Not needed" lasts for this week only; keep the last few weeks
+    const next = { [planWeek]: [...(planHidden[planWeek] || []), it.key] };
+    Object.keys(planHidden).sort().reverse().filter(k => k !== planWeek).slice(0, 2).forEach(k => next[k] = planHidden[k]);
+    setPlanHidden(next); try { localStorage.setItem('kitchen_plan_hidden', JSON.stringify(next)); } catch(e) {}
+  }
   function addSuggestions(list) {
     const fresh = list.filter(s => !openKeys.has(s.key));
     update('shopping', l => [...l, ...fresh.map(s => ({ id:genId(), name:s.name, qty:'', category:s.category, checked:false, addedAt:new Date().toISOString() }))]);
@@ -3090,6 +3141,42 @@ function ShoppingTab({data, update, isDesktop}) {
       </div>
     )}
 
+    {!extras && (planItems.length > 0 || fromPlan.have.length > 0) && (
+      <div style={{...S.card,padding:'12px 14px 6px',marginBottom:16,...narrow}} aria-label="For your meal plan">
+        <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,marginBottom:2}}>
+          <div style={{...groupHead,marginBottom:0,color:'var(--accent)'}}>{Icon.calendar} For meals coming up</div>
+          {planItems.length > 1 && <button style={{...S.btnGhost,color:'var(--accent)',fontWeight:600,padding:'4px 0'}} onClick={() => addFromPlan(planItems)}>Add all {planItems.length}</button>}
+        </div>
+        {planItems.length === 0 && <p style={{...S.itemMeta,padding:'6px 0 8px'}}>Everything for your planned meals is on the list.</p>}
+        {(morePlan ? planItems : planItems.slice(0, 5)).map(it => (
+          <div key={it.key} style={{display:'flex',alignItems:'center',gap:10,padding:'8px 0',borderTop:'1px solid var(--border)'}}>
+            <CatDot cat={it.category} />
+            <div style={{flex:1,minWidth:0}}>
+              <div style={S.itemName}>{it.name}{it.qty && <span style={{color:'var(--text-muted)',fontWeight:400,fontSize:'.82rem'}}> · {it.qty}</span>}</div>
+              <div style={{...S.itemMeta,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>For {it.from.join(', ')}</div>
+            </div>
+            <button aria-label={`Add ${it.name}`} style={{...roundBtn,background:'var(--accent-bg)',color:'var(--accent)'}} onClick={() => addFromPlan([it])}>{Icon.plus}</button>
+            <button aria-label={`Not needed: ${it.name}`} title="Not needed this week" style={{...roundBtn,background:'none',color:'var(--text-muted)'}} onClick={() => hidePlanItem(it)}>{Icon.xSm}</button>
+          </div>
+        ))}
+        {planItems.length > 5 && <button style={{...S.btnGhost,padding:'6px 0',display:'block'}} onClick={() => setMorePlan(!morePlan)}>{morePlan ? 'Show fewer' : `Show ${planItems.length - 5} more`}</button>}
+        {fromPlan.have.length > 0 && <div style={{borderTop:'1px solid var(--border)',padding:'6px 0'}}>
+          <button style={{...S.btnGhost,padding:'2px 0',fontSize:'.78rem',textAlign:'left'}} onClick={() => setShowHave(!showHave)}>
+            {showHave ? 'Hide' : `${fromPlan.have.length} more you probably have`}{showHave ? '' : ': ' + fromPlan.have.slice(0, 3).map(i => i.name).join(', ') + (fromPlan.have.length > 3 ? '…' : '')}
+          </button>
+          {showHave && fromPlan.have.map(it => (
+            <div key={it.key} style={{display:'flex',alignItems:'center',gap:10,padding:'6px 0'}}>
+              <div style={{flex:1,minWidth:0}}>
+                <div style={{...S.itemName,color:'var(--text-muted)'}}>{it.name}</div>
+                <div style={S.itemMeta}>{it.why[0].toUpperCase() + it.why.slice(1)} · for {it.from.join(', ')}</div>
+              </div>
+              <button aria-label={`Add ${it.name}`} style={{...roundBtn,background:'var(--accent-bg)',color:'var(--accent)'}} onClick={() => addFromPlan([{ ...it, category: guessCategory(it.name) }])}>{Icon.plus}</button>
+            </div>
+          ))}
+        </div>}
+      </div>
+    )}
+
     {!extras && suggestions.length > 0 && (
       <div style={{...S.card,padding:'12px 14px 6px',marginBottom:16,...narrow}} aria-label="Suggestions">
         <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,marginBottom:2}}>
@@ -3114,7 +3201,7 @@ function ShoppingTab({data, update, isDesktop}) {
     {mine.length===0 ? (
       extras
         ? <EmptyState icon={Icon.cartLg} title="No extras" msg="After the main shop, tap “Finish shop” and anything you couldn't get moves here. You can also add things straight to this list." />
-        : <EmptyState icon={Icon.cartLg} title="Nothing on the list" msg="Add things above, or use “Shop for this week” on the Plan tab to add everything your planned meals need." />
+        : <EmptyState icon={Icon.cartLg} title="Nothing on the list" msg={fromPlan.items.length ? 'Add things above, or add what your planned meals need from the suggestions.' : 'Add things above. Plan some meals and their ingredients are suggested here.'} />
     ) : (<>
       <div style={isDesktop ? {display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(300px,1fr))',gap:16} : {}}>
         {orderedCats.map(cat => (
