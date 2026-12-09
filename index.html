@@ -78,7 +78,7 @@ const {useState,useEffect,useCallback,useMemo,useRef,createContext,useContext} =
 // ======================== CONFIG ========================
 const SUPABASE_URL = 'https://wvedhcuebfdfkhfvphlb.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_bkeGnvruQEz3MsVDZiJ03g_bhXXDjgC';
-const APP_VERSION = '1.13.0';
+const APP_VERSION = '1.14.0';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, storageKey: 'kitchen-auth' }
 });
@@ -1090,6 +1090,65 @@ function planHistory(mealplans) {
   return h;
 }
 
+// Every meal you've had: planned lunches and dinners whose day has passed, plus days a recipe was
+// made in cooking mode. Recipes by id, typed meals by name. Newest first.
+// [{ key, recipeId?, name, dates:[{date:'YYYY-MM-DD', meal}] }]
+function pastMeals(mealplans, recipes, today = localDate()) {
+  const byId = {}; recipes.forEach(r => byId[r.id] = r);
+  const m = new Map();
+  const add = (key, base, date, meal) => {
+    const e = m.get(key) || { key, ...base, dates: [] };
+    const same = e.dates.find(d => d.date === date);
+    if (same) { if (meal && !same.meal) same.meal = meal; } else e.dates.push({ date, meal });
+    m.set(key, e);
+  };
+  for (const [wk, p] of Object.entries(mealplans || {})) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(wk)) continue;
+    for (const [k, v] of Object.entries(p?.cells || {})) {
+      const [day, meal] = k.split('-'); if (!DAYS.includes(day)) continue;
+      const date = localDate(dayDate(wk, day)); if (date >= today) continue;
+      cellItems(v).forEach(i => {
+        const id = itemRecipeId(i);
+        if (id) { if (byId[id]) add('r:' + id, { recipeId: id, name: byId[id].name }, date, meal); }
+        else if (i && typeof i === 'object' && i.note && !/^leftover/i.test(i.note)) add('n:' + i.note.trim().toLowerCase(), { name: i.note.trim() }, date, meal);
+      });
+    }
+  }
+  recipes.forEach(r => [...(r.cookLog || []), ...(r.lastCooked ? [r.lastCooked] : [])].forEach(d => d <= today && add('r:' + r.id, { recipeId: r.id, name: r.name }, d, null)));
+  const out = [...m.values()];
+  out.forEach(e => e.dates.sort((a, b) => b.date.localeCompare(a.date)));
+  return out.sort((a, b) => b.dates[0].date.localeCompare(a.dates[0].date));
+}
+// The next time each recipe or typed meal is on the plan (today or later): { key: {date, meal} }
+function upcomingMeals(mealplans, today = localDate()) {
+  const out = {};
+  for (const [wk, p] of Object.entries(mealplans || {})) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(wk)) continue;
+    for (const [k, v] of Object.entries(p?.cells || {})) {
+      const [day, meal] = k.split('-'); if (!DAYS.includes(day)) continue;
+      const date = localDate(dayDate(wk, day)); if (date < today) continue;
+      cellItems(v).forEach(i => {
+        const id = itemRecipeId(i), key = id ? 'r:' + id : i && i.note ? 'n:' + i.note.trim().toLowerCase() : null;
+        if (key && (!out[key] || date < out[key].date)) out[key] = { date, meal };
+      });
+    }
+  }
+  return out;
+}
+const hadAgo = ds => { const d = daysAgo(ds);
+  return d <= 0 ? 'today' : d === 1 ? 'yesterday' : d < 7 ? `${d} days ago` : d < 14 ? 'last week' : d < 60 ? `${Math.round(d / 7)} weeks ago`
+    : d < 365 ? `${Math.round(d / 30.4)} months ago` : 'over a year ago'; };
+const fmtDay = ds => parseDate(ds).toLocaleDateString('en-GB', { weekday:'short', day:'numeric', month:'short', ...(ds.slice(0, 4) !== localDate().slice(0, 4) && { year:'numeric' }) });
+const nextText = n => { const d = daysBetween(parseDate(localDate()), parseDate(n.date)), m = n.meal ? ' ' + n.meal.toLowerCase() : '';
+  return d === 0 ? (m === ' dinner' ? 'tonight' : `today${m}`) : d === 1 ? `tomorrow${m}` : d < 7 ? `${parseDate(n.date).toLocaleDateString('en-GB', { weekday:'long' })}${m}` : fmtDay(n.date) + m; };
+function useMealHistory(data) {
+  const today = localDate();
+  const past = useMemo(() => pastMeals(data.mealplans, data.recipes, today), [data.mealplans, data.recipes, today]);
+  const next = useMemo(() => upcomingMeals(data.mealplans, today), [data.mealplans, today]);
+  const byKey = useMemo(() => { const o = {}; past.forEach(e => o[e.key] = e); return o; }, [past]);
+  return { past, next, byKey };
+}
+
 // Rank recipes for one slot: favour ones you haven't had for a while, rate highly, usually
 // have at this meal, and that differ from the meals either side. Returns [{recipe, score, why}].
 function suggestFor({ recipes, history, weekKey, day, meal, cells, exclude = [], jitter = 0, busy = false }) {
@@ -1403,6 +1462,11 @@ function PlanTab({data, update, isDesktop, cook}) {
   const [ideaSearch, setIdeaSearch] = useState('');
   const [ideaPlan, setIdeaPlan] = useState(null); // idea id being planned
   const [ideaEdit, setIdeaEdit] = useState(null); // idea id being edited
+  const [histOpen, setHistOpen] = useState(false);
+  const [histSearch, setHistSearch] = useState('');
+  const [histOpenKey, setHistOpenKey] = useState(null);
+  const meals = useMealHistory(data);
+  const lastHad = key => meals.byKey[key]?.dates[0]?.date;
   const [snackSearch, setSnackSearch] = useState('');
   const [showHistory, setShowHistory] = useState(false);
   const [surprise, setSurprise] = useState(null); // {id, why, seen:[]}
@@ -1589,11 +1653,13 @@ function PlanTab({data, update, isDesktop, cook}) {
   }
 
   function PlanActions() {
-    if (weekOffset < 0) return null;
-    const showFill = fillable.length > 0 && recipes.length > 1, showUndo = undo && undo.weekKey === weekKey;
-    const showList = Object.values(cells).some(v => cellRecipeIds(v).some(id => recipeMap[id])) || (plan.snacks || []).length > 0;
-    if (!showFill && !showUndo && !showList && !flash) return null;
+    const future = weekOffset >= 0;
+    const showFill = future && fillable.length > 0 && recipes.length > 1, showUndo = future && undo && undo.weekKey === weekKey;
+    const showList = future && (Object.values(cells).some(v => cellRecipeIds(v).some(id => recipeMap[id])) || (plan.snacks || []).length > 0);
+    const showHist = meals.past.length > 0;
+    if (!showFill && !showUndo && !showList && !flash && !showHist) return null;
     return (<div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center',marginBottom:16}}>
+      {showHist && <Btn secondary sm onClick={()=>setHistOpen(true)}>{Icon.clock} Meal history</Btn>}
       {showFill && <Btn secondary sm onClick={fillDinners}>{Icon.sparkles} Fill {fillable.length} empty dinner{fillable.length>1?'s':''}</Btn>}
       {showList && <Btn secondary sm onClick={()=>setShowShop(true)}>{Icon.cart} Shop for {weekOffset === 1 ? 'next week' : 'this week'}</Btn>}
       {flash && <div role="status" style={{...S.badge,background:'var(--success-bg)',color:'var(--success)',padding:'6px 10px'}}>{Icon.check2} {flash}</div>}
@@ -1737,8 +1803,9 @@ function PlanTab({data, update, isDesktop, cook}) {
                     : <span style={{width:32,height:32,borderRadius:8,background:'var(--warning-bg)',color:'var(--warning)',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>{Icon.bulb}</span>}
                   <span style={{minWidth:0}}>
                     <span style={{...S.itemName,display:'block'}}>{ideaName(i)}</span>
-                    {(on.length > 0 || i.note) && <span style={{...S.itemMeta,display:'block',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>
-                      {on.length > 0 && <span style={{color:'var(--success)'}}>On the plan: {on.join(', ')}</span>}{on.length > 0 && i.note ? ' · ' : ''}{i.note}</span>}
+                    {(() => { const lh = lastHad(ideaKey(i)); const bits = [lh ? `Had ${hadAgo(lh)}` : 'Not had yet', i.note].filter(Boolean);
+                      return <span style={{...S.itemMeta,display:'block',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>
+                        {on.length > 0 && <span style={{color:'var(--success)'}}>On the plan: {on.join(', ')} · </span>}{bits.join(' · ')}</span>; })()}
                   </span>
                 </button>
                 {ideaUsable(i) && <Btn secondary sm onClick={() => setIdeaPlan(i.id)}>{Icon.calendar} Plan</Btn>}
@@ -1810,6 +1877,37 @@ function PlanTab({data, update, isDesktop, cook}) {
     const i = ideas.find(x => x.id === ideaEdit); if (!i) return null;
     return <IdeaEditor idea={i} isRecipe={!!i.recipeId} name={ideaName(i)} onSave={v => { setIdeas(cur => cur.map(x => x.id === i.id ? { ...x, ...v } : x)); setIdeaEdit(null); }}
       onDelete={() => { removeIdea(i.id); setIdeaEdit(null); }} onPlan={ideaUsable(i) ? () => { setIdeaEdit(null); setIdeaPlan(i.id); } : null} />;
+  }
+
+  // Meal history: search everything you've had, when you last had it and how often
+  function MealHistoryContent() {
+    const q = histSearch.trim().toLowerCase();
+    const list = meals.past.filter(e => !q || e.name.toLowerCase().includes(q));
+    return (<div>
+      <div style={{position:'relative',marginBottom:12}}>
+        <span style={{position:'absolute',left:12,top:'50%',transform:'translateY(-50%)',color:'var(--text-muted)',pointerEvents:'none',display:'flex'}}>{Icon.search}</span>
+        <input type="search" style={{paddingLeft:36}} placeholder="Search meals you've had" value={histSearch} onChange={e => setHistSearch(e.target.value)} />
+      </div>
+      {list.length === 0 && <p style={{color:'var(--text-muted)',fontSize:'.9rem',padding:'12px 0'}}>{q ? `You haven't had “${histSearch.trim()}” on the plan yet.` : 'Nothing yet.'}</p>}
+      {list.map(e => { const r = e.recipeId && recipeMap[e.recipeId], open = histOpenKey === e.key, n = meals.next[e.key]; return (
+        <div key={e.key} style={{borderBottom:'1px solid var(--border)'}}>
+          <button style={{...rowTextBtn,display:'flex',alignItems:'center',gap:10,width:'100%',padding:'10px 0'}} aria-expanded={open} onClick={() => setHistOpenKey(open ? null : e.key)}>
+            {r ? <RecipeThumb recipe={r} size={36} radius={8} />
+              : <span style={{width:36,height:36,borderRadius:8,background:'var(--accent-bg)',color:'var(--accent)',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>{Icon.utensils}</span>}
+            <span style={{flex:1,minWidth:0}}>
+              <span style={{...S.itemName,display:'block'}}>{e.name}</span>
+              <span style={{...S.itemMeta,display:'block'}}>Last had {hadAgo(e.dates[0].date)} ({fmtDay(e.dates[0].date)}) · {e.dates.length === 1 ? 'once' : `${e.dates.length} times`}</span>
+              {n && <span style={{...S.itemMeta,display:'block',color:'var(--success)'}}>Next: {nextText(n)}</span>}
+            </span>
+            <span style={{color:'var(--text-muted)',display:'flex',transform:open?'rotate(90deg)':'none',transition:'transform .15s'}}>{Icon.chevR}</span>
+          </button>
+          {open && <div style={{padding:'0 0 10px 46px',display:'flex',flexWrap:'wrap',gap:6}}>
+            {e.dates.slice(0, 24).map(d => <span key={d.date} style={{...S.tag,fontWeight:500,color:'var(--text)'}}>{fmtDay(d.date)}{d.meal ? ' · ' + d.meal.toLowerCase() : ''}</span>)}
+            {e.dates.length > 24 && <span style={S.itemMeta}>and {e.dates.length - 24} more</span>}
+          </div>}
+        </div>
+      ); })}
+    </div>);
   }
 
   // Shared meal prep section (used in both mobile and desktop)
@@ -2019,7 +2117,7 @@ function PlanTab({data, update, isDesktop, cook}) {
           <RecipeThumb recipe={r} size={36} radius={8} />
           <div style={{flex:1,minWidth:0}}>
             <div style={S.itemName}>{r.name}</div>
-            {(r.rating>0 || r.lastPlanned) && <div style={{...S.itemMeta,display:'flex',alignItems:'center',gap:6}}><Rating value={r.rating} />{r.rating>0 && r.lastPlanned && '·'}{r.lastPlanned && <span>Last planned {relDate(r.lastPlanned).toLowerCase()}</span>}</div>}
+            {(() => { const lh = lastHad('r:' + r.id); return <div style={{...S.itemMeta,display:'flex',alignItems:'center',gap:6}}><Rating value={r.rating} />{r.rating>0 && '·'}<span>{lh ? `Had ${hadAgo(lh)}` : 'Not had yet'}</span></div>; })()}
           </div>
           {alongside(r)}
         </div>
@@ -2162,6 +2260,7 @@ function PlanTab({data, update, isDesktop, cook}) {
         {IdeasSection()}
 
         <Overlay open={ideaAdd} onClose={()=>{setIdeaAdd(false);setIdeaSearch('')}} title="Add a meal idea">{ideaAdd && IdeaAddContent()}</Overlay>
+        <Overlay open={histOpen} onClose={()=>{setHistOpen(false);setHistSearch('');setHistOpenKey(null)}} title="Meal history">{histOpen && MealHistoryContent()}</Overlay>
         <Overlay open={!!ideaPlan} onClose={()=>setIdeaPlan(null)} title={ideaPlan ? `Plan ${ideaName(ideas.find(x => x.id === ideaPlan) || {})}` : ''}>{ideaPlan && IdeaPlanContent()}</Overlay>
         <Overlay open={!!ideaEdit} onClose={()=>setIdeaEdit(null)} title="Meal idea">{ideaEdit && IdeaEditContent()}</Overlay>
 
@@ -2220,6 +2319,7 @@ function PlanTab({data, update, isDesktop, cook}) {
       {IdeasSection()}
 
       <Overlay open={ideaAdd} onClose={()=>{setIdeaAdd(false);setIdeaSearch('')}} title="Add a meal idea">{ideaAdd && IdeaAddContent()}</Overlay>
+      <Overlay open={histOpen} onClose={()=>{setHistOpen(false);setHistSearch('');setHistOpenKey(null)}} title="Meal history">{histOpen && MealHistoryContent()}</Overlay>
       <Overlay open={!!ideaPlan} onClose={()=>setIdeaPlan(null)} title={ideaPlan ? `Plan ${ideaName(ideas.find(x => x.id === ideaPlan) || {})}` : ''}>{ideaPlan && IdeaPlanContent()}</Overlay>
       <Overlay open={!!ideaEdit} onClose={()=>setIdeaEdit(null)} title="Meal idea">{ideaEdit && IdeaEditContent()}</Overlay>
 
@@ -2381,8 +2481,13 @@ function PhotoPicker({ image, onChange, onBusy }) {
 
 function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared}) {
   const {recipes} = data;
+  const meals = useMealHistory(data);
+  const lastHad = id => meals.byKey['r:' + id]?.dates[0]?.date || '';
+  const [sort, setSort] = useState(() => { try { return localStorage.getItem('kitchen_recipe_sort') || 'name'; } catch(e) { return 'name'; } });
+  const [showHist, setShowHist] = useState(false);
   const [search, setSearch] = useState('');
   const [view, setView] = useState(null);
+  useEffect(() => setShowHist(false), [view]);
   const [form, setForm] = useState(null);
   const [imp, setImp] = useState(null); // {url, busy, error, existingId}
   const [photoBusy, setPhotoBusy] = useState(false);
@@ -2474,8 +2579,16 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared}) {
     return [...quick, ...tags, ...mains];
   }, [recipes]);
   const matchesFilter = r => !filter || (filter === 'Under 30 min' ? (recipeMins(r) > 0 && recipeMins(r) <= 30) : MAINS.includes(filter) ? recipeMain(r) === filter : (r.tags||[]).includes(filter));
-  const filtered = recipes.filter(r => r.name?.toLowerCase().includes(search.toLowerCase()) && matchesFilter(r))
-    .sort((a,b) => (a.name||'').localeCompare(b.name||''));
+  const timesHad = id => meals.byKey['r:' + id]?.dates.length || 0;
+  const byName = (a, b) => (a.name||'').localeCompare(b.name||'');
+  const sorters = {
+    name: byName,
+    oldest: (a, b) => lastHad(a.id).localeCompare(lastHad(b.id)) || byName(a, b),   // not had for longest (never had first)
+    recent: (a, b) => lastHad(b.id).localeCompare(lastHad(a.id)) || byName(a, b),
+    often: (a, b) => timesHad(b.id) - timesHad(a.id) || byName(a, b),
+  };
+  const filtered = recipes.filter(r => r.name?.toLowerCase().includes(search.toLowerCase()) && matchesFilter(r)).sort(sorters[sort] || byName);
+  const pickSort = s => { setSort(s); try { localStorage.setItem('kitchen_recipe_sort', s); } catch(e) {} };
   // view: null | 'add' | 'edit' | recipe id (looked up so the detail shows live data)
   const viewRecipe = typeof view==='string' && view!=='add' && view!=='edit' ? recipes.find(r=>r.id===view) : null;
 
@@ -2552,10 +2665,16 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared}) {
       <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:12,padding:'10px 0',borderBottom:'1px solid var(--border)'}}>
         <div>
           <div style={{fontSize:'.85rem',fontWeight:600}}>Your rating</div>
-          {recipe.lastCooked && <div style={S.itemMeta}>Last cooked {relDate(recipe.lastCooked).toLowerCase()}{recipe.cookLog?.length>1 && <> · {recipe.cookLog.length} times</>}</div>}
+          {(() => { const e = meals.byKey['r:' + recipe.id], n = meals.next['r:' + recipe.id]; return <>
+            <div style={S.itemMeta}>{e ? <>Last had {hadAgo(e.dates[0].date)} ({fmtDay(e.dates[0].date)}) · <button style={{...S.btnGhost,padding:0,fontSize:'.78rem',color:'var(--accent)',fontWeight:600}} onClick={() => setShowHist(!showHist)}>{e.dates.length === 1 ? 'once' : `${e.dates.length} times`}</button></> : 'Not had yet'}</div>
+            {n && <div style={{...S.itemMeta,color:'var(--success)'}}>Next on the plan: {nextText(n)}</div>}
+          </>; })()}
         </div>
         <Stars value={recipe.rating||0} onChange={v=>setRecipeField(recipe.id,'rating',v)} />
       </div>
+      {showHist && meals.byKey['r:' + recipe.id] && <div style={{display:'flex',flexWrap:'wrap',gap:6,padding:'10px 0',borderBottom:'1px solid var(--border)'}}>
+        {meals.byKey['r:' + recipe.id].dates.slice(0, 24).map(d => <span key={d.date} style={{...S.tag,fontWeight:500,color:'var(--text)'}}>{fmtDay(d.date)}{d.meal ? ' · ' + d.meal.toLowerCase() : ''}</span>)}
+      </div>}
       {recipe.ingredients?.length>0 && (<>
         <div style={S.sectionTitle}>Ingredients</div>
         {recipe.ingredients.map((ing,i) => (
@@ -2605,6 +2724,17 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared}) {
         {filterOpts.map(o => <button key={o} aria-pressed={filter===o} style={{...S.chip,...(filter===o&&S.chipOn)}} onClick={()=>setFilter(filter===o?null:o)}>{o}</button>)}
       </div>
     )}
+    {recipes.length > 1 && (
+      <div style={{display:'flex',alignItems:'center',justifyContent:'flex-end',gap:6,margin:'-4px 0 10px'}}>
+        <label htmlFor="recipe-sort" style={{fontSize:'.78rem',color:'var(--text-muted)'}}>Sort</label>
+        <select id="recipe-sort" value={sort} onChange={e => pickSort(e.target.value)} style={{width:'auto',padding:'5px 8px',fontSize:'.8rem'}}>
+          <option value="name">A–Z</option>
+          <option value="oldest">Not had for longest</option>
+          <option value="recent">Had most recently</option>
+          <option value="often">Had most often</option>
+        </select>
+      </div>
+    )}
     {recipes.length===0 ? (
       <EmptyState icon={Icon.book} title="No recipes yet" msg="Add your favourites, or import one from a recipe website." action="Add recipe" onAction={openAdd} />
     ) : filtered.length===0 ? (
@@ -2620,7 +2750,10 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared}) {
               <div style={{flex:1,minWidth:0}}>
                 <div style={{...S.itemName,fontSize:'.95rem',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{r.name}</div>
                 {(r.rating>0 || meta) && <div style={{...S.itemMeta,display:'flex',alignItems:'center',gap:6}}><Rating value={r.rating} />{r.rating>0 && meta && <span>·</span>}{meta && <span>{meta}</span>}</div>}
-                {r.lastPlanned && <div style={S.itemMeta}>Last planned {relDate(r.lastPlanned).toLowerCase()}</div>}
+                {(() => { const lh = lastHad(r.id), n = meals.next['r:' + r.id];
+                  return <div style={{...S.itemMeta,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>
+                    {lh ? `Had ${hadAgo(lh)}` : 'Not had yet'}{sort === 'often' && timesHad(r.id) > 1 ? ` · ${timesHad(r.id)} times` : ''}
+                    {n && <span style={{color:'var(--success)'}}> · Next {nextText(n)}</span>}</div>; })()}
               </div>
             </div>
           );
