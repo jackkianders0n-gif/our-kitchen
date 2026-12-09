@@ -78,7 +78,7 @@ const {useState,useEffect,useCallback,useMemo,useRef,createContext,useContext} =
 // ======================== CONFIG ========================
 const SUPABASE_URL = 'https://wvedhcuebfdfkhfvphlb.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_bkeGnvruQEz3MsVDZiJ03g_bhXXDjgC';
-const APP_VERSION = '1.12.0';
+const APP_VERSION = '1.13.0';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, storageKey: 'kitchen-auth' }
 });
@@ -314,6 +314,7 @@ Object.assign(Icon, {
   pencil: svgI(<><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></>, 16),
   settings: svgI(<><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></>, 20),
   x: svgI(<><path d="M18 6 6 18"/><path d="m6 6 12 12"/></>, 16),
+  bulb: svgI(<><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></>, 16),
   xSm: svgI(<><path d="M18 6 6 18"/><path d="m6 6 12 12"/></>, 13),
   plus: svgI(<><path d="M12 5v14"/><path d="M5 12h14"/></>, 16),
   plusSm: svgI(<><path d="M12 5v14"/><path d="M5 12h14"/></>, 13),
@@ -1369,6 +1370,22 @@ function ShopFromPlan({ plan, recipeMap, inventory, shopping, todayIdx, onAdd, o
   </div>);
 }
 
+function IdeaEditor({ idea, isRecipe, name: shownName, onSave, onDelete, onPlan }) {
+  const [name, setName] = useState(idea.name || '');
+  const [note, setNote] = useState(idea.note || '');
+  return (<div>
+    {isRecipe ? <div style={{...S.itemName,fontSize:'1rem',marginBottom:14}}>{shownName}</div>
+      : <div style={S.field}><label style={S.label}>Idea</label><input value={name} onChange={e => setName(e.target.value)} /></div>}
+    <div style={S.field}><label style={S.label}>Note (optional)</label>
+      <input value={note} onChange={e => setNote(e.target.value)} placeholder="e.g. Sam's recipe, or try with halloumi" /></div>
+    <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+      <Btn primary disabled={!isRecipe && !name.trim()} onClick={() => onSave({ ...(!isRecipe && { name: name.trim() }), note: note.trim() || undefined })}>Save</Btn>
+      {onPlan && <Btn secondary onClick={onPlan}>{Icon.calendar} Plan it</Btn>}
+      <Btn danger style={{marginLeft:'auto'}} onClick={onDelete}>Remove</Btn>
+    </div>
+  </div>);
+}
+
 // ======================== PLAN TAB ========================
 function PlanTab({data, update, isDesktop, cook}) {
   const {recipes, mealplans} = data;
@@ -1382,6 +1399,10 @@ function PlanTab({data, update, isDesktop, cook}) {
   const [mealPrepDays, setMealPrepDays] = useState({});
   const [mealPrepSearch, setMealPrepSearch] = useState('');
   const [snackOpen, setSnackOpen] = useState(false);
+  const [ideaAdd, setIdeaAdd] = useState(false);
+  const [ideaSearch, setIdeaSearch] = useState('');
+  const [ideaPlan, setIdeaPlan] = useState(null); // idea id being planned
+  const [ideaEdit, setIdeaEdit] = useState(null); // idea id being edited
   const [snackSearch, setSnackSearch] = useState('');
   const [showHistory, setShowHistory] = useState(false);
   const [surprise, setSurprise] = useState(null); // {id, why, seen:[]}
@@ -1674,6 +1695,123 @@ function PlanTab({data, update, isDesktop, cook}) {
     </div>);
   }
 
+  // Saved meal ideas: recipes or plain ideas ("Fajitas", "That Thai green curry") to come back to.
+  // Kept with the shared settings, so both phones see the same list.
+  const ideas = data.settings?.ideas || [];
+  const setIdeas = fn => update('settings', s => ({ ...(s || {}), ideas: fn(s?.ideas || []) }));
+  const ideaKey = i => i.recipeId ? 'r:' + i.recipeId : 'n:' + (i.name || '').trim().toLowerCase();
+  const ideaName = i => i.recipeId ? (recipeMap[i.recipeId]?.name || 'Deleted recipe') : i.name;
+  const ideaValue = i => i.recipeId ? i.recipeId : { note: i.name };
+  const ideaUsable = i => !i.recipeId || !!recipeMap[i.recipeId];
+  function addIdea(i) {
+    const item = i.recipeId ? { recipeId: i.recipeId } : { name: i.name.trim() };
+    setIdeas(cur => cur.some(x => ideaKey(x) === ideaKey(item)) ? cur : [...cur, { id: genId(), ...item, addedAt: new Date().toISOString() }]);
+  }
+  const removeIdea = id => setIdeas(cur => cur.filter(x => x.id !== id));
+  const sameItem = (x, v) => typeof v === 'string' ? x === v : !!(x && typeof x === 'object' && x.note && x.note.trim().toLowerCase() === v.note.trim().toLowerCase());
+  // Where an idea already sits on the week being viewed, e.g. ["Tue dinner"]
+  const ideaPlanned = i => { const v = ideaValue(i), out = [];
+    DAYS.forEach(day => MEALS.forEach(meal => { if (cellItems(cells[`${day}-${meal}`]).some(x => sameItem(x, v))) out.push(`${day} ${meal.toLowerCase()}`); }));
+    return out; };
+  function planIdea(i, day, meal) {
+    const key = `${day}-${meal}`, cur = cellItems(cells[key]).filter(x => x !== '__OUT__');
+    if (cur.length && !confirm(`Replace ${cellLabels(cells[key], recipeMap, true).join(' and ')} on ${DAY_FULL[DAYS.indexOf(day)]} ${meal.toLowerCase()}?`)) return;
+    const v = ideaValue(i);
+    setCells(c => ({ ...c, [key]: v }));
+    if (i.recipeId) markPlanned([i.recipeId]);
+    setIdeaPlan(null);
+  }
+  function IdeasSection() {
+    return (
+      <div style={{marginTop:20}}>
+        <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:10}}>
+          <div style={{...S.sectionTitle,margin:0}}>Meal ideas</div>
+          {ideas.length > 0 && <button style={{...S.btnGhost,color:'var(--accent)',fontWeight:600,display:'flex',alignItems:'center',gap:4}} onClick={() => setIdeaAdd(true)}>{Icon.plusSm} Add</button>}
+        </div>
+        {ideas.length ? (
+          <div style={{...S.card,padding:'4px 14px'}}>
+            {ideas.map((i, k) => { const r = i.recipeId && recipeMap[i.recipeId], on = ideaPlanned(i); return (
+              <div key={i.id} style={{display:'flex',alignItems:'center',gap:10,padding:'8px 0',borderTop:k ? '1px solid var(--border)' : 'none'}}>
+                <button style={{...rowTextBtn,display:'flex',alignItems:'center',gap:10}} aria-label={`Edit idea ${ideaName(i)}`} onClick={() => setIdeaEdit(i.id)}>
+                  {r ? <RecipeThumb recipe={r} size={32} radius={8} />
+                    : <span style={{width:32,height:32,borderRadius:8,background:'var(--warning-bg)',color:'var(--warning)',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>{Icon.bulb}</span>}
+                  <span style={{minWidth:0}}>
+                    <span style={{...S.itemName,display:'block'}}>{ideaName(i)}</span>
+                    {(on.length > 0 || i.note) && <span style={{...S.itemMeta,display:'block',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>
+                      {on.length > 0 && <span style={{color:'var(--success)'}}>On the plan: {on.join(', ')}</span>}{on.length > 0 && i.note ? ' · ' : ''}{i.note}</span>}
+                  </span>
+                </button>
+                {ideaUsable(i) && <Btn secondary sm onClick={() => setIdeaPlan(i.id)}>{Icon.calendar} Plan</Btn>}
+              </div>
+            ); })}
+          </div>
+        ) : (
+          <div style={{...S.card,textAlign:'center',padding:'16px'}}>
+            <div style={{color:'var(--text-muted)',fontSize:'.85rem',marginBottom:10}}>Save meals you'd like to try or have again, ready for when you plan.</div>
+            <Btn secondary sm onClick={() => setIdeaAdd(true)}>{Icon.bulb} Add an idea</Btn>
+          </div>
+        )}
+      </div>
+    );
+  }
+  function IdeaAddContent() {
+    const q = ideaSearch.trim(), ql = q.toLowerCase();
+    const have = new Set(ideas.map(ideaKey));
+    const list = q ? recipes.filter(r => r.name?.toLowerCase().includes(ql)).sort((a, b) => (a.name || '').localeCompare(b.name || '')).slice(0, 30) : [];
+    const exact = q && (recipes.some(r => r.name?.trim().toLowerCase() === ql) || have.has('n:' + ql));
+    const saveTyped = () => { if (q && !exact) { addIdea({ name: q }); setIdeaSearch(''); } };
+    return (<div>
+      <p style={{fontSize:'.82rem',color:'var(--text-muted)',marginBottom:12,lineHeight:1.5}}>Type a meal you'd like to try, or find one of your recipes.</p>
+      <form onSubmit={e => { e.preventDefault(); saveTyped(); }} style={{position:'relative',marginBottom:12}}>
+        <span style={{position:'absolute',left:12,top:'50%',transform:'translateY(-50%)',color:'var(--text-muted)',pointerEvents:'none',display:'flex'}}>{Icon.search}</span>
+        <input type="search" style={{paddingLeft:36}} placeholder="e.g. Fajitas, or search recipes…" value={ideaSearch} onChange={e => setIdeaSearch(e.target.value)} autoFocus />
+      </form>
+      {q && !exact && <button style={{...S.itemRow,width:'100%',background:'none',border:'none',borderBottom:'1px solid var(--border)',cursor:'pointer',fontFamily:'inherit',color:'var(--accent)',fontWeight:600,fontSize:'.9rem'}}
+        onClick={saveTyped}>{Icon.bulb} Save “{q}” as an idea</button>}
+      {list.map(r => { const on = have.has('r:' + r.id); return (
+        <div key={r.id} style={{...S.itemRow,cursor:'pointer',padding:'8px 0'}} onClick={() => { if (!on) addIdea({ recipeId: r.id }); setIdeaSearch(''); }}>
+          <RecipeThumb recipe={r} size={36} radius={8} />
+          <div style={{flex:1,minWidth:0}}><div style={S.itemName}>{r.name}</div></div>
+          {on ? <span aria-label="Saved" style={{color:'var(--success)',display:'flex',padding:6}}>{Icon.check2}</span>
+            : <span aria-label={`Save ${r.name}`} style={{...S.iconBtn,width:34,height:34,color:'var(--accent)'}}>{Icon.plus}</span>}
+        </div>
+      ); })}
+      {ideas.length > 0 && <>
+        <div style={S.sectionTitle}>Saved ideas</div>
+        <div style={{display:'flex',flexWrap:'wrap',gap:6}}>
+          {ideas.map(i => <span key={i.id} style={{...S.chip,...S.chipOn,cursor:'default',paddingRight:6}}>{ideaName(i)}
+            <button aria-label={`Remove ${ideaName(i)}`} onClick={() => removeIdea(i.id)} style={{background:'none',border:'none',color:'inherit',cursor:'pointer',display:'flex',padding:2}}>{Icon.xSm}</button></span>)}
+        </div>
+      </>}
+    </div>);
+  }
+  function IdeaPlanContent() {
+    const i = ideas.find(x => x.id === ideaPlan); if (!i) return null;
+    const days = dayInfo.filter(d => !d.isPast);
+    const btn = filled => ({ flex:1, minWidth:0, textAlign:'left', padding:'8px 10px', borderRadius:10, cursor:'pointer', fontFamily:'inherit', color:'var(--text)',
+      border: filled ? '1px solid var(--border)' : '1px dashed var(--accent)', background: filled ? 'var(--surface)' : 'var(--accent-bg)' });
+    return (<div>
+      <p style={{fontSize:'.85rem',color:'var(--text-muted)',marginBottom:12}}>{weekOffset === 0 ? 'This week' : weekOffset === 1 ? 'Next week' : 'The week'} ({fmtWeek(weekStart)}). Pick a meal, or close this and use the arrows at the top of the plan to choose another week.</p>
+      {days.length === 0 && <p style={{color:'var(--text-muted)'}}>This week has passed. Go to another week on the plan first.</p>}
+      {days.map(d => (
+        <div key={d.day} style={{display:'flex',gap:8,alignItems:'center',marginBottom:8}}>
+          <div style={{width:44,flexShrink:0,fontSize:'.75rem',fontWeight:700,textTransform:'uppercase',color:d.isToday?'var(--accent)':'var(--text-muted)'}}>{d.day} {d.date.getDate()}</div>
+          {MEALS.map(meal => { const labels = cellLabels(cells[`${d.day}-${meal}`], recipeMap, false); return (
+            <button key={meal} style={btn(labels.length > 0)} aria-label={`${DAY_FULL[d.di]} ${meal.toLowerCase()}`} onClick={() => planIdea(i, d.day, meal)}>
+              <div style={{fontSize:'.64rem',fontWeight:600,textTransform:'uppercase',letterSpacing:'.05em',color:'var(--text-muted)'}}>{meal}</div>
+              <div style={{fontSize:'.82rem',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',color:labels.length ? 'var(--text)' : 'var(--accent)',fontWeight:labels.length ? 400 : 600}}>{labels.length ? labels.join(' + ') : 'Free'}</div>
+            </button>
+          ); })}
+        </div>
+      ))}
+    </div>);
+  }
+  function IdeaEditContent() {
+    const i = ideas.find(x => x.id === ideaEdit); if (!i) return null;
+    return <IdeaEditor idea={i} isRecipe={!!i.recipeId} name={ideaName(i)} onSave={v => { setIdeas(cur => cur.map(x => x.id === i.id ? { ...x, ...v } : x)); setIdeaEdit(null); }}
+      onDelete={() => { removeIdea(i.id); setIdeaEdit(null); }} onPlan={ideaUsable(i) ? () => { setIdeaEdit(null); setIdeaPlan(i.id); } : null} />;
+  }
+
   // Shared meal prep section (used in both mobile and desktop)
   function MealPrepSection() {
     const mpRecipe = mealPrep ? recipeMap[mealPrep.recipeId] : null;
@@ -1819,6 +1957,18 @@ function PlanTab({data, update, isDesktop, cook}) {
             </div>
           </div>
         )}
+        {ideas.filter(ideaUsable).length > 0 && (<div>
+          <div style={{...S.sectionTitle,margin:'14px 0 2px'}}>Meal ideas</div>
+          {ideas.filter(ideaUsable).map(i => { const r = i.recipeId && recipeMap[i.recipeId]; return (
+            <div key={i.id} style={{...S.itemRow,cursor:'pointer',padding:'8px 0'}} onClick={() => assign(ideaValue(i))}>
+              {r ? <RecipeThumb recipe={r} size={36} radius={8} />
+                : <span style={{width:36,height:36,borderRadius:8,background:'var(--warning-bg)',color:'var(--warning)',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>{Icon.bulb}</span>}
+              <div style={{flex:1,minWidth:0}}><div style={S.itemName}>{ideaName(i)}</div>{i.note && <div style={S.itemMeta}>{i.note}</div>}</div>
+              {r ? alongside(r) : filled && <button aria-label={`Add ${i.name} alongside`} title="Add alongside" onClick={e => { e.stopPropagation(); addItem(ideaValue(i)); }}
+                style={{...S.iconBtn,width:34,height:34,flexShrink:0,color:'var(--accent)'}}>{Icon.plus}</button>}
+            </div>
+          ); })}
+        </div>)}
         {sugg.length > 1 && (<div style={{marginBottom:6}}>
           <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',margin:'14px 0 2px'}}>
             <div style={{...S.sectionTitle,margin:0}}>Suggestions</div>
@@ -2009,6 +2159,11 @@ function PlanTab({data, update, isDesktop, cook}) {
 
         {SnacksSection()}
         {MealPrepSection()}
+        {IdeasSection()}
+
+        <Overlay open={ideaAdd} onClose={()=>{setIdeaAdd(false);setIdeaSearch('')}} title="Add a meal idea">{ideaAdd && IdeaAddContent()}</Overlay>
+        <Overlay open={!!ideaPlan} onClose={()=>setIdeaPlan(null)} title={ideaPlan ? `Plan ${ideaName(ideas.find(x => x.id === ideaPlan) || {})}` : ''}>{ideaPlan && IdeaPlanContent()}</Overlay>
+        <Overlay open={!!ideaEdit} onClose={()=>setIdeaEdit(null)} title="Meal idea">{ideaEdit && IdeaEditContent()}</Overlay>
 
         <Overlay open={snackOpen} onClose={()=>{setSnackOpen(false);setSnackSearch('')}} title="Snacks for the week">
           {snackOpen && SnackPickerContent()}
@@ -2062,6 +2217,11 @@ function PlanTab({data, update, isDesktop, cook}) {
 
       {SnacksSection()}
       {MealPrepSection()}
+      {IdeasSection()}
+
+      <Overlay open={ideaAdd} onClose={()=>{setIdeaAdd(false);setIdeaSearch('')}} title="Add a meal idea">{ideaAdd && IdeaAddContent()}</Overlay>
+      <Overlay open={!!ideaPlan} onClose={()=>setIdeaPlan(null)} title={ideaPlan ? `Plan ${ideaName(ideas.find(x => x.id === ideaPlan) || {})}` : ''}>{ideaPlan && IdeaPlanContent()}</Overlay>
+      <Overlay open={!!ideaEdit} onClose={()=>setIdeaEdit(null)} title="Meal idea">{ideaEdit && IdeaEditContent()}</Overlay>
 
       <Overlay open={snackOpen} onClose={()=>{setSnackOpen(false);setSnackSearch('')}} title="Snacks for the week">
         {snackOpen && SnackPickerContent()}
