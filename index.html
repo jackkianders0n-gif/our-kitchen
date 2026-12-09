@@ -78,7 +78,7 @@ const {useState,useEffect,useCallback,useMemo,useRef,createContext,useContext} =
 // ======================== CONFIG ========================
 const SUPABASE_URL = 'https://wvedhcuebfdfkhfvphlb.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_bkeGnvruQEz3MsVDZiJ03g_bhXXDjgC';
-const APP_VERSION = '1.11.0';
+const APP_VERSION = '1.12.0';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, storageKey: 'kitchen-auth' }
 });
@@ -691,6 +691,19 @@ function RecipeKeeperImport({ recipes, update }) {
   </div>);
 }
 
+function ShopDaysSetting({ settings, update }) {
+  const days = settings?.shopDays ?? DEFAULT_SHOP_DAYS;
+  const t = shopTarget(days);
+  const toggle = d => update('settings', s => { const cur = s?.shopDays ?? DEFAULT_SHOP_DAYS; return { ...(s || {}), shopDays: DAYS.filter(x => x === d ? !cur.includes(x) : cur.includes(x)) }; });
+  return (<div>
+    <div style={{display:'flex',gap:6,flexWrap:'wrap',marginBottom:8}}>
+      {DAYS.map(d => <button key={d} aria-pressed={days.includes(d)} style={{...S.chip,...(days.includes(d) && S.chipOn),minWidth:46,justifyContent:'center'}} onClick={() => toggle(d)}>{d}</button>)}
+    </div>
+    <p style={helpText}>{t ? `The shopping list suggests what your meals need for the week after your shop. Your next shop is for ${t.label} (${t.range}).`
+      : 'No shopping days set: the shopping list suggests what the rest of this week and next week need.'}</p>
+  </div>);
+}
+
 function SettingsSheet({ open, onClose, session, sync, syncNow, data, update, settingsOk }) {
   const [theme, setTheme] = useState(() => { try { return localStorage.getItem('kitchen_theme') || 'auto'; } catch(e) { return 'auto'; } });
   function pickTheme(t) { setTheme(t); try { t === 'auto' ? localStorage.removeItem('kitchen_theme') : localStorage.setItem('kitchen_theme', t); } catch(e) {} applyTheme(t); }
@@ -709,6 +722,8 @@ function SettingsSheet({ open, onClose, session, sync, syncNow, data, update, se
         <div style={S.itemName}>Appearance</div>
         <Segmented value={theme} onChange={pickTheme} options={[['auto','Auto'],['light','Light'],['dark','Dark']]} />
       </div>
+      <div style={{...S.sectionTitle,marginTop:22}}>Shopping days</div>
+      <ShopDaysSetting settings={data?.settings} update={update} />
       <div style={{...S.sectionTitle,marginTop:22}}>Calendars</div>
       {!settingsOk && <SettingsColumnNote />}
       <CalendarSettings settings={data?.settings} update={update} settingsOk={settingsOk} />
@@ -1559,7 +1574,7 @@ function PlanTab({data, update, isDesktop, cook}) {
     if (!showFill && !showUndo && !showList && !flash) return null;
     return (<div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center',marginBottom:16}}>
       {showFill && <Btn secondary sm onClick={fillDinners}>{Icon.sparkles} Fill {fillable.length} empty dinner{fillable.length>1?'s':''}</Btn>}
-      {showList && <Btn secondary sm onClick={()=>setShowShop(true)}>{Icon.cart} Shop for this week</Btn>}
+      {showList && <Btn secondary sm onClick={()=>setShowShop(true)}>{Icon.cart} Shop for {weekOffset === 1 ? 'next week' : 'this week'}</Btn>}
       {flash && <div role="status" style={{...S.badge,background:'var(--success-bg)',color:'var(--success)',padding:'6px 10px'}}>{Icon.check2} {flash}</div>}
       {showUndo && <div style={{...S.badge,background:'var(--surface)',border:'1px solid var(--border)',color:'var(--text)',padding:'4px 4px 4px 10px',gap:8,fontWeight:500}}>
         Filled {Object.keys(undo.filled).length} — tap any to change
@@ -2001,7 +2016,7 @@ function PlanTab({data, update, isDesktop, cook}) {
         <Overlay open={!!picker} onClose={()=>{setPicker(null);setSearch('')}} title={picker?`${DAY_FULL[DAYS.indexOf(picker.day)]} ${picker.meal.toLowerCase()}`:''}>
           {picker && RecipePickerContent()}
         </Overlay>
-        <Overlay open={showShop} onClose={()=>setShowShop(false)} title="Shopping for this week">
+        <Overlay open={showShop} onClose={()=>setShowShop(false)} title={weekOffset === 1 ? 'Shopping for next week' : 'Shopping for this week'}>
           {showShop && <ShopFromPlan plan={plan} recipeMap={recipeMap} inventory={data.inventory} shopping={data.shopping} todayIdx={todayIdx} onAdd={addShopping} />}
         </Overlay>
         <Overlay open={!!mealPrepOverlay} onClose={()=>{setMealPrepOverlay(null);setMealPrepSearch('')}} title={mealPrepOverlay==='days'?'Pick days':'Set meal prep'}>
@@ -2054,7 +2069,7 @@ function PlanTab({data, update, isDesktop, cook}) {
       <Overlay open={!!picker} onClose={()=>{setPicker(null);setSearch('')}} title={picker?`${DAY_FULL[DAYS.indexOf(picker.day)]} ${picker.meal.toLowerCase()}`:''}>
         {picker && RecipePickerContent()}
       </Overlay>
-      <Overlay open={showShop} onClose={()=>setShowShop(false)} title="Shopping for this week">
+      <Overlay open={showShop} onClose={()=>setShowShop(false)} title={weekOffset === 1 ? 'Shopping for next week' : 'Shopping for this week'}>
           {showShop && <ShopFromPlan plan={plan} recipeMap={recipeMap} inventory={data.inventory} shopping={data.shopping} todayIdx={todayIdx} onAdd={addShopping} />}
         </Overlay>
         <Overlay open={!!mealPrepOverlay} onClose={()=>{setMealPrepOverlay(null);setMealPrepSearch('')}} title={mealPrepOverlay==='days'?'Pick days':'Set meal prep'}>
@@ -2927,14 +2942,32 @@ function PantryTab({data, update, isDesktop}) {
 
 // Ingredients for the meals coming up (the rest of this week and next week) that aren't on the list
 // yet, haven't just been bought and aren't in the pantry. Shown as suggestions on the shopping list.
-function planNeeds({ mealplans, recipes, shopping, inventory }, now = new Date()) {
+// Which plan week the next shop is for. With shopping days set (e.g. Wed and Thu), a shop covers the
+// Saturday-to-Friday week after it, so from Saturday to Thursday that's next week, and from Friday
+// (after the shop) the week after. A shop on a Saturday covers the week that starts that day.
+const DEFAULT_SHOP_DAYS = ['Wed', 'Thu'];
+function shopTarget(shopDays, now = new Date()) {
+  const ws = getWeekStart(now), todayIdx = (now.getDay() + 1) % 7;
+  const days = (shopDays || []).map(d => DAYS.indexOf(d)).filter(i => i >= 0).sort((a, b) => a - b);
+  if (!days.length) return null;
+  const inWeek = days.find(i => i >= todayIdx);
+  const shopWeek = inWeek != null ? 0 : 1, shopDay = inWeek != null ? inWeek : days[0];
+  const offset = shopWeek + (shopDay === 0 ? 0 : 1);
+  const start = addWeeks(ws, offset), end = new Date(start); end.setDate(end.getDate() + 6);
+  const fmt = d => d.toLocaleDateString('en-GB', { day:'numeric', month:'short' });
+  return { offset, key: fmtDate(start), label: offset === 0 ? 'this week' : offset === 1 ? 'next week' : `the week of ${fmt(start)}`, range: `${fmt(start)} – ${fmt(end)}` };
+}
+function planNeeds({ mealplans, recipes, shopping, inventory, settings }, now = new Date()) {
   const recipeMap = {}; recipes.forEach(r => recipeMap[r.id] = r);
   const ws = getWeekStart(now), todayIdx = (now.getDay() + 1) % 7;
-  const meals = [
+  const target = shopTarget(settings?.shopDays ?? DEFAULT_SHOP_DAYS, now);
+  // No shopping days set: the rest of this week plus next week
+  const meals = target ? weekMeals(mealplans[target.key], recipeMap) : [
     ...weekMeals(mealplans[fmtDate(ws)], recipeMap).filter(m => m.di >= todayIdx),
     ...weekMeals(mealplans[fmtDate(addWeeks(ws, 1))], recipeMap).map(m => ({ ...m, key: 'next-' + m.key })),
   ];
-  if (!meals.length) return { items: [], have: [] };
+  const base = { target, weekKey: target ? target.key : fmtDate(ws), planned: meals.length };
+  if (!meals.length) return { ...base, items: [], have: [] };
   const listed = new Set(shopping.filter(i => !isHist(i)).map(i => ingKey(i.name)));
   const hist = new Map(shopping.filter(isHist).map(i => [ingKey(i.name), i]));
   const today = localDate(now), items = [], have = [];
@@ -2952,7 +2985,7 @@ function planNeeds({ mealplans, recipes, shopping, inventory }, now = new Date()
     if (pantryHas) { have.push({ ...it, why: 'in the pantry' }); return; }
     items.push({ ...it, category });
   });
-  return { items, have };
+  return { ...base, items, have };
 }
 
 // ======================== SHOPPING TAB ========================
@@ -3002,8 +3035,8 @@ function ShoppingTab({data, update, isDesktop}) {
     return { groups, checked: mine.filter(i => i.checked) };
   }, [shopping, which]);
   const cands = useMemo(() => shopCandidates(shopping, inventory), [shopping, inventory]);
-  const fromPlan = useMemo(() => planNeeds(data), [data.mealplans, data.recipes, shopping, inventory]);
-  const planWeek = fmtDate(getWeekStart());
+  const fromPlan = useMemo(() => planNeeds(data), [data.mealplans, data.recipes, shopping, inventory, data.settings?.shopDays]);
+  const planWeek = fromPlan.weekKey;
   const planItems = fromPlan.items.filter(it => !(planHidden[planWeek] || []).includes(it.key));
   const planKeys = new Set(planItems.map(i => i.key));
   const suggestions = useMemo(() => dueSuggestions(cands, shopping).filter(s => hidden[s.key] !== suggKey(s)), [cands, shopping, hidden])
@@ -3141,12 +3174,23 @@ function ShoppingTab({data, update, isDesktop}) {
       </div>
     )}
 
+    {!extras && fromPlan.target && !fromPlan.planned && (
+      <div style={{...S.card,display:'flex',alignItems:'center',gap:12,marginBottom:16,...narrow}} aria-label="For your meal plan">
+        <span style={{color:'var(--accent)',display:'flex'}}>{Icon.calendar}</span>
+        <div style={{flex:1,minWidth:0,fontSize:'.85rem'}}>
+          <div style={{fontWeight:600}}>Nothing planned for {fromPlan.target.label} yet</div>
+          <div style={S.itemMeta}>Plan {fromPlan.target.range} and what the meals need shows up here for your shop.</div>
+        </div>
+      </div>
+    )}
+
     {!extras && (planItems.length > 0 || fromPlan.have.length > 0) && (
       <div style={{...S.card,padding:'12px 14px 6px',marginBottom:16,...narrow}} aria-label="For your meal plan">
         <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,marginBottom:2}}>
-          <div style={{...groupHead,marginBottom:0,color:'var(--accent)'}}>{Icon.calendar} For meals coming up</div>
+          <div style={{...groupHead,marginBottom:0,color:'var(--accent)'}}>{Icon.calendar} {!fromPlan.target ? 'For meals coming up' : fromPlan.target.offset < 2 ? `For ${fromPlan.target.label}'s meals` : `For ${fromPlan.target.label}`}</div>
           {planItems.length > 1 && <button style={{...S.btnGhost,color:'var(--accent)',fontWeight:600,padding:'4px 0'}} onClick={() => addFromPlan(planItems)}>Add all {planItems.length}</button>}
         </div>
+        {fromPlan.target && <div style={{...S.itemMeta,margin:'0 0 6px'}}>{fromPlan.target.range}</div>}
         {planItems.length === 0 && <p style={{...S.itemMeta,padding:'6px 0 8px'}}>Everything for your planned meals is on the list.</p>}
         {(morePlan ? planItems : planItems.slice(0, 5)).map(it => (
           <div key={it.key} style={{display:'flex',alignItems:'center',gap:10,padding:'8px 0',borderTop:'1px solid var(--border)'}}>
