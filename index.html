@@ -78,7 +78,7 @@ const {useState,useEffect,useCallback,useMemo,useRef,createContext,useContext} =
 // ======================== CONFIG ========================
 const SUPABASE_URL = 'https://wvedhcuebfdfkhfvphlb.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_bkeGnvruQEz3MsVDZiJ03g_bhXXDjgC';
-const APP_VERSION = '1.14.0';
+const APP_VERSION = '1.15.0';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, storageKey: 'kitchen-auth' }
 });
@@ -463,6 +463,221 @@ function SettingsColumnNote() {
     <CopyField value={SETTINGS_SQL} label="SQL" />
   </div>);
 }
+
+// ======================== SHARING ========================
+// One kitchen (one user_data row) can be shared by more than one login. Whoever joins with an
+// invite code reads and saves the inviter's row. Their own row is kept and comes back if they leave.
+const SHARING_SQL = `create table if not exists public.kitchen_members (
+  member_id uuid primary key references auth.users(id) on delete cascade,
+  kitchen_id uuid not null references auth.users(id) on delete cascade,
+  member_email text, kitchen_email text, joined_at timestamptz not null default now()
+);
+alter table public.kitchen_members enable row level security;
+drop policy if exists "See kitchen members" on public.kitchen_members;
+create policy "See kitchen members" on public.kitchen_members for select to authenticated
+  using (member_id = auth.uid() or kitchen_id = auth.uid());
+drop policy if exists "Leave or remove from kitchen" on public.kitchen_members;
+create policy "Leave or remove from kitchen" on public.kitchen_members for delete to authenticated
+  using (member_id = auth.uid() or kitchen_id = auth.uid());
+
+create table if not exists public.kitchen_invites (
+  code text primary key,
+  kitchen_id uuid not null references auth.users(id) on delete cascade,
+  expires_at timestamptz not null default now() + interval '7 days'
+);
+alter table public.kitchen_invites enable row level security;
+drop policy if exists "Manage own invites" on public.kitchen_invites;
+create policy "Manage own invites" on public.kitchen_invites for all to authenticated
+  using (kitchen_id = auth.uid()) with check (kitchen_id = auth.uid());
+
+create or replace function public.join_kitchen(invite text) returns json
+language plpgsql security definer set search_path = public as $$
+declare
+  c text := upper(regexp_replace(coalesce(invite, ''), '[^A-Za-z0-9]', '', 'g'));
+  k uuid; ke text;
+begin
+  if auth.uid() is null then raise exception 'not signed in'; end if;
+  select kitchen_id into k from kitchen_invites where code = c and expires_at > now();
+  if k is null or exists (select 1 from kitchen_members where member_id = k) then raise exception 'invite not found'; end if;
+  if k = auth.uid() then raise exception 'own invite'; end if;
+  if exists (select 1 from kitchen_members where kitchen_id = auth.uid()) then raise exception 'kitchen has members'; end if;
+  select email into ke from auth.users where id = k;
+  insert into kitchen_members (member_id, kitchen_id, member_email, kitchen_email)
+  values (auth.uid(), k, (select email from auth.users where id = auth.uid()), ke)
+  on conflict (member_id) do update set kitchen_id = excluded.kitchen_id,
+    member_email = excluded.member_email, kitchen_email = excluded.kitchen_email, joined_at = now();
+  delete from kitchen_invites where code = c;
+  return json_build_object('kitchen_id', k, 'kitchen_email', ke);
+end $$;
+revoke all on function public.join_kitchen(text) from public, anon;
+grant execute on function public.join_kitchen(text) to authenticated;
+
+drop policy if exists "Kitchen members can read" on public.user_data;
+create policy "Kitchen members can read" on public.user_data for select to authenticated
+  using (exists (select 1 from public.kitchen_members m where m.kitchen_id = user_data.user_id and m.member_id = auth.uid()));
+drop policy if exists "Kitchen members can save" on public.user_data;
+create policy "Kitchen members can save" on public.user_data for update to authenticated
+  using (exists (select 1 from public.kitchen_members m where m.kitchen_id = user_data.user_id and m.member_id = auth.uid()))
+  with check (exists (select 1 from public.kitchen_members m where m.kitchen_id = user_data.user_id and m.member_id = auth.uid()));`;
+const INVITE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+function newInviteCode() {
+  const a = new Uint32Array(8); crypto.getRandomValues(a);
+  return Array.from(a, n => INVITE_CHARS[n % INVITE_CHARS.length]).join('');
+}
+const fmtCode = c => c.slice(0, 4) + '-' + c.slice(4);
+const cleanCode = v => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const isMissingTable = e => !!e && (['42P01', '42883', 'PGRST202', 'PGRST205'].includes(e.code) || /does not exist|schema cache/i.test(e.message || ''));
+function joinError(e) {
+  const m = String(e?.message || '');
+  if (/invite not found/.test(m)) return "That code didn't work. Check it, or ask for a new one: each code works once, for 7 days.";
+  if (/own invite/.test(m)) return "That's your own invite. The other person enters it on their phone.";
+  if (/kitchen has members/.test(m)) return 'Someone is already sharing your kitchen. Remove them first, or ask them to join yours instead.';
+  if (isMissingTable(e)) return 'Sharing isn’t set up in Supabase yet. Run the setup below first.';
+  return "Couldn't join. Check you're online and try again.";
+}
+
+// Which kitchen this login uses: its own, or the one it joined. Remembered on the phone so the
+// app opens straight away (and offline), then checked with Supabase.
+function useKitchenHome(session) {
+  const uid = session.user.id;
+  const [home, setHomeState] = useState(() => { try { return JSON.parse(lsGet('home:' + uid)) || { id: uid }; } catch(e) { return { id: uid }; } });
+  const [ready, setReady] = useState(null); // null: not checked yet, false: Supabase isn't set up for sharing
+  function setHome(h) {
+    lsSet('home:' + uid, JSON.stringify(h));
+    setHomeState(prev => prev.id === h.id && prev.email === h.email ? prev : h);
+  }
+  async function check() {
+    try {
+      const { data, error } = await sb.from('kitchen_members').select('kitchen_id, kitchen_email').eq('member_id', uid).maybeSingle();
+      if (error) { if (isMissingTable(error)) { setReady(false); setHome({ id: uid }); } return; }
+      setReady(true);
+      setHome(data?.kitchen_id ? { id: data.kitchen_id, email: data.kitchen_email || '' } : { id: uid });
+    } catch(e) {}
+  }
+  useEffect(() => {
+    check();
+    const onVis = () => { if (document.visibilityState === 'visible') check(); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, [uid]);
+  return { home, ready, check, setHome, shared: home.id !== uid };
+}
+
+function SharingSetupNote() {
+  return (<div style={{...S.card,background:'var(--warning-bg, var(--accent-bg))',borderColor:'transparent',padding:'12px 14px',marginBottom:12}}>
+    <div style={{...S.itemName,marginBottom:4}}>One-off setup in Supabase</div>
+    <p style={{...helpText,margin:0}}>To share a kitchen between two logins, the database needs a little setup. In the Supabase dashboard, open <b>SQL Editor</b>, run this, then close and reopen Settings:</p>
+    <CopyField value={SHARING_SQL} label="sharing SQL" />
+  </div>);
+}
+
+function SharingSettings({ session, kitchen, recipes, syncNow, joinCode }) {
+  const uid = session.user.id, { home, ready, shared } = kitchen;
+  const [members, setMembers] = useState(null);
+  const [invite, setInvite] = useState(null);
+  const [joining, setJoining] = useState(!!joinCode), [code, setCode] = useState(joinCode || ''), [bring, setBring] = useState(true);
+  const [busy, setBusy] = useState(false), [msg, setMsg] = useState(null);
+  const mine = recipes.length;
+
+  async function loadMembers() {
+    const { data, error } = await sb.from('kitchen_members').select('member_id, member_email').eq('kitchen_id', uid);
+    if (!error) setMembers(data || []);
+  }
+  useEffect(() => { if (ready && !shared) loadMembers(); }, [ready, shared]);
+
+  async function makeInvite() {
+    setBusy(true); setMsg(null);
+    for (let i = 0; i < 3; i++) {
+      const c = newInviteCode();
+      const { error } = await sb.from('kitchen_invites').insert({ code: c, kitchen_id: uid });
+      if (!error) { setInvite(c); break; }
+      if (error.code !== '23505') { setMsg(isMissingTable(error) ? 'Sharing isn’t set up in Supabase yet.' : "Couldn't make an invite. Check you're online and try again."); break; }
+    }
+    setBusy(false);
+  }
+  const inviteText = c => `Join our kitchen in Our Kitchen: open the app, go to Settings → Sharing → Join a kitchen, and enter ${fmtCode(c)}`;
+  async function sendInvite() {
+    const url = location.origin + location.pathname + '?join=' + invite;
+    try { if (navigator.share) { await navigator.share({ title: 'Our Kitchen', text: inviteText(invite), url }); return; } }
+    catch(e) { if (e?.name === 'AbortError') return; }
+    try { await navigator.clipboard.writeText(inviteText(invite) + '\n' + url); setMsg('Invite copied. Paste it into a message.'); }
+    catch(e) { setMsg('Send them the code above.'); }
+  }
+  async function removeMember(m) {
+    if (!confirm(`Stop sharing with ${m.member_email || 'this person'}? They'll go back to their own kitchen.`)) return;
+    const { error } = await sb.from('kitchen_members').delete().eq('member_id', m.member_id);
+    if (error) setMsg("Couldn't remove them. Check you're online and try again.");
+    loadMembers();
+  }
+  async function join(e) {
+    e.preventDefault();
+    const c = cleanCode(code);
+    if (c.length !== 8) { setMsg('Invite codes have 8 letters and numbers, like ABCD-2345.'); return; }
+    setBusy(true); setMsg(null);
+    await syncNow(); // save anything not yet synced to your own kitchen first
+    const { data, error } = await sb.rpc('join_kitchen', { invite: c });
+    if (error || !data?.kitchen_id) { setMsg(joinError(error)); setBusy(false); return; }
+    if (bring && mine) lsSet('bring', JSON.stringify({ kitchen: data.kitchen_id, recipes }));
+    lsSet('joined', data.kitchen_email || 'their');
+    kitchen.setHome({ id: data.kitchen_id, email: data.kitchen_email || '' });
+  }
+  async function leave() {
+    if (!confirm(`Leave ${home.email ? home.email + "'s" : 'this'} kitchen? You'll go back to your own plan, recipes and lists, and stop seeing theirs.`)) return;
+    setBusy(true);
+    const { error } = await sb.from('kitchen_members').delete().eq('member_id', uid);
+    if (error) { setMsg("Couldn't leave. Check you're online and try again."); setBusy(false); return; }
+    kitchen.setHome({ id: uid });
+  }
+
+  if (ready === false) return <SharingSetupNote />;
+  const err = msg && <div role="alert" style={{fontSize:'.82rem',margin:'8px 0',color:'var(--text-muted)'}}>{msg}</div>;
+  if (shared) return (<div>
+    <div style={{...S.card,padding:'12px 14px',marginBottom:8,display:'flex',gap:12,alignItems:'center'}}>
+      <span style={{color:'var(--accent)',display:'flex'}}>{Icon.users}</span>
+      <div style={{minWidth:0}}>
+        <div style={S.itemName}>Shared kitchen</div>
+        <div style={{...S.itemMeta,overflow:'hidden',textOverflow:'ellipsis'}}>You're using {home.email ? home.email + "'s" : 'a shared'} kitchen. You both see and change the same plan, recipes, pantry and lists.</div>
+      </div>
+    </div>
+    {err}
+    <Btn ghost sm disabled={busy} onClick={leave}>Leave shared kitchen</Btn>
+  </div>);
+
+  return (<div>
+    {members && members.length > 0 ? (<div style={{marginBottom:10}}>
+      <p style={helpText}>Shared with:</p>
+      {members.map(m => (<div key={m.member_id} style={{...S.card,padding:'10px 14px',marginBottom:6,display:'flex',alignItems:'center',gap:10}}>
+        <span style={{color:'var(--accent)',display:'flex'}}>{Icon.users}</span>
+        <span style={{flex:1,minWidth:0,overflow:'hidden',textOverflow:'ellipsis',fontSize:'.9rem'}}>{m.member_email || 'Someone'}</span>
+        <Btn ghost sm onClick={() => removeMember(m)} aria-label={'Stop sharing with ' + (m.member_email || 'them')}>Remove</Btn>
+      </div>))}
+      <p style={helpText}>They see and change the same plan, recipes, pantry and lists as you.</p>
+    </div>) : <p style={helpText}>Share this kitchen with someone who has their own login. You'll both see and change the same plan, recipes, pantry and lists.</p>}
+    {invite ? (<div style={{...S.card,padding:'14px',marginBottom:10,textAlign:'center'}}>
+      <div style={{fontSize:'.78rem',color:'var(--text-muted)',marginBottom:4}}>Invite code</div>
+      <div aria-label="Invite code" style={{fontFamily:'ui-monospace,Menlo,monospace',fontSize:'1.6rem',fontWeight:700,letterSpacing:'.12em',marginBottom:8}}>{fmtCode(invite)}</div>
+      <p style={{...helpText,margin:'0 0 10px'}}>On their phone: <b>Settings → Sharing → Join a kitchen</b>, then enter this code. It works once, for 7 days.</p>
+      <Btn primary sm onClick={sendInvite}>Send invite</Btn>
+    </div>) : !joining && <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+      <Btn secondary sm disabled={busy || ready === null} onClick={makeInvite}>{Icon.users} Invite someone</Btn>
+      {!(members && members.length) && <Btn ghost sm disabled={ready === null} onClick={() => { setJoining(true); setMsg(null); }}>Join a kitchen</Btn>}
+    </div>}
+    {joining && !invite && (<form onSubmit={join} style={{...S.card,padding:'14px',marginTop:4}}>
+      <div style={{...S.itemName,marginBottom:6}}>Join someone's kitchen</div>
+      <div style={S.field}><input aria-label="Invite code" placeholder="Invite code, e.g. ABCD-2345" value={code} onChange={e => setCode(e.target.value)} style={{textTransform:'uppercase',letterSpacing:'.08em'}} autoCapitalize="characters" autoComplete="off" autoCorrect="off" spellCheck={false} /></div>
+      <p style={helpText}>You'll see their plan, recipes, pantry and lists instead of yours. Yours are kept, and come back if you leave.</p>
+      {mine > 0 && <label style={{display:'flex',gap:8,alignItems:'center',fontSize:'.85rem',marginBottom:10}}>
+        <input type="checkbox" checked={bring} onChange={e => setBring(e.target.checked)} style={{width:18,height:18,margin:0,flex:'none',accentColor:'var(--accent)'}} /> Bring my {mine} recipe{mine > 1 ? 's' : ''} with me
+      </label>}
+      <div style={{display:'flex',gap:8}}>
+        <Btn primary sm type="submit" disabled={busy}>{busy ? 'Joining…' : 'Join'}</Btn>
+        <Btn ghost sm type="button" onClick={() => { setJoining(false); setMsg(null); }}>Cancel</Btn>
+      </div>
+    </form>)}
+    {err}
+  </div>);
+}
+
 function CalendarSettings({ settings, update, settingsOk }) {
   const cals = settings?.calendars || [];
   const [adding, setAdding] = useState(false);
@@ -705,7 +920,7 @@ function ShopDaysSetting({ settings, update }) {
   </div>);
 }
 
-function SettingsSheet({ open, onClose, session, sync, syncNow, data, update, settingsOk }) {
+function SettingsSheet({ open, onClose, session, sync, syncNow, data, update, settingsOk, kitchen, joinCode }) {
   const [theme, setTheme] = useState(() => { try { return localStorage.getItem('kitchen_theme') || 'auto'; } catch(e) { return 'auto'; } });
   function pickTheme(t) { setTheme(t); try { t === 'auto' ? localStorage.removeItem('kitchen_theme') : localStorage.setItem('kitchen_theme', t); } catch(e) {} applyTheme(t); }
   const syncText = { synced:'Up to date', syncing:'Syncing…', offline:"Offline: changes are saved on this phone and will sync when you're back online" }[sync];
@@ -723,6 +938,8 @@ function SettingsSheet({ open, onClose, session, sync, syncNow, data, update, se
         <div style={S.itemName}>Appearance</div>
         <Segmented value={theme} onChange={pickTheme} options={[['auto','Auto'],['light','Light'],['dark','Dark']]} />
       </div>
+      <div style={{...S.sectionTitle,marginTop:22}}>Sharing</div>
+      <SharingSettings session={session} kitchen={kitchen} recipes={data?.recipes || []} syncNow={syncNow} joinCode={joinCode} />
       <div style={{...S.sectionTitle,marginTop:22}}>Shopping days</div>
       <ShopDaysSetting settings={data?.settings} update={update} />
       <div style={{...S.sectionTitle,marginTop:22}}>Calendars</div>
@@ -733,7 +950,7 @@ function SettingsSheet({ open, onClose, session, sync, syncNow, data, update, se
       <div style={{...S.sectionTitle,marginTop:22}}>Import recipes</div>
       <RecipeKeeperImport recipes={data?.recipes || []} update={update} />
       <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginTop:18}}>
-        <Btn danger sm onClick={() => sb.auth.signOut()}>{Icon.logout} Log out</Btn>
+        <Btn danger sm onClick={async () => { await syncNow(); if (lsGet('dirty') === 'true' && !confirm("Some changes haven't synced yet and will be lost. Log out anyway?")) return; signOutAndForget(); }}>{Icon.logout} Log out</Btn>
         <span style={{fontSize:'.75rem',color:'var(--text-muted)'}}>Our Kitchen v{APP_VERSION}</span>
       </div>
     </Overlay>
@@ -847,9 +1064,25 @@ function loadLocal() {
   return d;
 }
 function saveLocal(d) { DATA_KEYS.forEach(k => lsSet(k, JSON.stringify(d[k]))); }
+// The copy on this phone belongs to one kitchen. Switching kitchen (joining, leaving, or a
+// different login) starts from a clean copy so the two never mix.
+const CACHE_KEYS = [...DATA_KEYS, 'base', 'version', 'dirty', 'plan_hidden', 'shop_hidden', 'cooking'];
+function claimCache(kitchenId, uid) {
+  const owner = lsGet('owner') || uid; // copies from before sharing belong to whoever is signed in
+  if (owner !== kitchenId) CACHE_KEYS.forEach(k => lsSet(k, null));
+  lsSet('owner', kitchenId);
+}
+async function signOutAndForget() {
+  try {
+    [...CACHE_KEYS, 'owner', 'bring', 'joined', 'timers'].forEach(k => lsSet(k, null));
+    Object.keys(localStorage).filter(k => k.startsWith(LS_PREFIX + 'home:')).forEach(k => localStorage.removeItem(k));
+  } catch(e) {}
+  await sb.auth.signOut();
+}
 function loadBase() { try { const v = lsGet('base'); return v ? JSON.parse(v) : null; } catch(e) { return null; } }
 
-function useKitchenData(userId) {
+function useKitchenData(userId, sessionUserId) {
+  useState(() => claimCache(userId, sessionUserId || userId)); // before anything reads the copy
   const [data, setData] = useState(loadLocal);
   const [sync, setSync] = useState('offline');
   const dataRef = useRef(data);
@@ -3909,7 +4142,17 @@ function App() {
   if(loading) return <div aria-label="Loading" style={{display:'flex',alignItems:'center',justifyContent:'center',height:'100vh'}}><div style={{animation:'pulse 1.2s ease-in-out infinite'}}><LogoMark size={56} /></div></div>;
   if(!session) return <AuthScreen onLogin={setSession} />;
 
-  return <MainApp session={session} tab={tab} setTab={setTab} />;
+  return <KitchenApp session={session} tab={tab} setTab={setTab} />;
+}
+
+function KitchenApp({ session, tab, setTab }) {
+  const kitchen = useKitchenHome(session);
+  // An invite link (?join=CODE) opens Settings with the code filled in
+  const [joinCode, setJoinCode] = useState(() => {
+    try { const c = new URLSearchParams(location.search).get('join'); if (c) { history.replaceState(null, '', location.pathname); return cleanCode(c); } } catch(e) {}
+    return null;
+  });
+  return <MainApp key={kitchen.home.id} session={session} tab={tab} setTab={setTab} kitchen={kitchen} joinCode={joinCode} clearJoin={() => setJoinCode(null)} />;
 }
 
 // Desktop sidebar: the next few dinners and the shopping list, at a glance
@@ -3948,9 +4191,26 @@ function SidebarGlance({ data, setTab }) {
   </div>);
 }
 
-function MainApp({session, tab, setTab}) {
-  const {data, update, sync, syncNow, settingsOk} = useKitchenData(session.user.id);
-  const [showSettings, setShowSettings] = useState(false);
+function MainApp({session, tab, setTab, kitchen, joinCode, clearJoin}) {
+  const {data, update, sync, syncNow, settingsOk} = useKitchenData(kitchen.home.id, session.user.id);
+  const [showSettings, setShowSettings] = useState(!!joinCode);
+  const [flash, setFlash] = useFlash();
+  useEffect(() => { if (joinCode) clearJoin(); }, []); // the code is used once, when Settings first opens
+  // Just joined a kitchen: say so, and bring the recipes they chose to bring once it has loaded
+  useEffect(() => {
+    if (sync !== 'synced') return;
+    const who = lsGet('joined');
+    if (who) { lsSet('joined', null); setFlash({ msg: `You're now sharing ${who === 'their' ? 'their' : who + "'s"} kitchen` }); }
+    let b = null; try { b = JSON.parse(lsGet('bring')); } catch(e) {}
+    if (!b) return;
+    lsSet('bring', null);
+    if (b.kitchen !== kitchen.home.id || !Array.isArray(b.recipes)) return;
+    update('recipes', rs => {
+      const ids = new Set(rs.map(r => r.id)), names = new Set(rs.map(r => (r.name || '').trim().toLowerCase()));
+      const add = b.recipes.filter(r => r && !ids.has(r.id) && !names.has((r.name || '').trim().toLowerCase()));
+      return add.length ? [...rs, ...add] : rs;
+    });
+  }, [sync]);
   // Clear fresh ingredients out of the pantry once the meals that used them have passed
   const today = localDate();
   useEffect(() => {
@@ -3983,9 +4243,6 @@ function MainApp({session, tab, setTab}) {
     setCooking(null);
   }
 
-  async function logout() {
-    await sb.auth.signOut();
-  }
 
   return (
     <AppCtx.Provider value={{ isDesktop, sync, openSettings: () => setShowSettings(true) }}>
@@ -4024,7 +4281,8 @@ function MainApp({session, tab, setTab}) {
         {/* Mobile tab bar */}
         {!isDesktop && <TabBar tab={tab} setTab={setTab} isDesktop={false} />}
       </div>
-      <SettingsSheet open={showSettings} onClose={()=>setShowSettings(false)} session={session} sync={sync} syncNow={syncNow} data={data} update={update} settingsOk={settingsOk} />
+      <SettingsSheet open={showSettings} onClose={()=>{ setShowSettings(false); clearJoin(); }} session={session} sync={sync} syncNow={syncNow} data={data} update={update} settingsOk={settingsOk} kitchen={kitchen} joinCode={joinCode} />
+      {!showSettings && <Toast flash={flash} onDone={() => setFlash(null)} />}
       {cookRecipe
         ? <CookingMode key={cookRecipe.id} recipe={cookRecipe} T={T} step={cooking.step || 0}
             setStep={fn => setCooking(c => ({ ...c, step: typeof fn === 'function' ? fn(c.step || 0) : fn }))}

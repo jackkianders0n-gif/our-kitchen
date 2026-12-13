@@ -4,7 +4,7 @@ Meal planning for two: a weekly plan, recipes with cooking mode, a pantry that l
 
 ## Supabase setup
 
-The app stores everything in one row per account in the `user_data` table (`kitchen_*` columns). These optional steps turn on the newer features:
+The app stores everything in one row per kitchen in the `user_data` table (`kitchen_*` columns). A kitchen belongs to one login and can be shared with another (step 7). These optional steps turn on the newer features:
 
 ### 1. Live updates between phones
 
@@ -93,6 +93,18 @@ using (bucket_id = 'recipe-photos' and (storage.foldername(name))[1] = auth.uid(
 This creates a `recipe-photos` bucket. Only your signed-in account can add or delete photos, in its own folder. The photos themselves are public links, so anyone with a photo's address can view it. Your recipes stay private. The app shows this SQL if you try to add a photo before running it.
 
 Without the CLI, deploy either function the same way as step 2: create a function with that name in the dashboard editor, paste in its `index.ts`, and turn off **Verify JWT**.
+
+### 7. Sharing a kitchen between two logins
+
+Two people with their own logins can share one kitchen: the same plan, recipes, pantry, lists and settings. One person invites the other with a code, and the other joins. Their own data is kept aside, and comes back if they leave.
+
+This needs two small tables, a function that checks invite codes, and permission for members to read and save the shared kitchen. **Settings → Sharing** shows the SQL to copy until this is done, or copy it from `SHARING_SQL` in `index.html`. Paste it into **SQL Editor** and run it once. It's safe to run again.
+
+Then:
+1. On the phone whose kitchen you want to keep, go to **Settings → Sharing → Invite someone** and send the code. Each code works once, for 7 days.
+2. On the other phone, go to **Settings → Sharing → Join a kitchen** and enter the code. They can choose to bring their recipes with them. Recipes with the same name aren't copied twice.
+
+Either person can stop sharing: the owner with **Remove**, the other with **Leave shared kitchen**.
 
 ## Releasing changes
 
