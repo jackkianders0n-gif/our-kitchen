@@ -78,7 +78,7 @@ const {useState,useEffect,useCallback,useMemo,useRef,createContext,useContext} =
 // ======================== CONFIG ========================
 const SUPABASE_URL = 'https://wvedhcuebfdfkhfvphlb.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_bkeGnvruQEz3MsVDZiJ03g_bhXXDjgC';
-const APP_VERSION = '1.15.0';
+const APP_VERSION = '1.15.1';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, storageKey: 'kitchen-auth' }
 });
@@ -4010,6 +4010,21 @@ function CookingMode({ recipe, T, step, setStep, onClose, onFinish }) {
     return <p style={{ fontSize:'clamp(1.25rem, 4.5vw, 1.6rem)', lineHeight:1.5, fontWeight:400, margin:0 }}>{parts}</p>;
   }
 
+  const sectionHead = { fontSize:'.78rem', fontWeight:700, textTransform:'uppercase', letterSpacing:'.06em', color:'var(--text-muted)', margin:'22px 0 8px' };
+  const MethodList = ({ current, onPick }) => (<ol style={{ listStyle:'none', margin:0, padding:0 }}>
+    {steps.map((t, i) => {
+      const here = current === i + 1;
+      const Row = onPick ? 'button' : 'div';
+      return (<li key={i}><Row {...(onPick && { onClick: () => onPick(i + 1), 'aria-label': `Go to step ${i + 1}` })}
+        style={{ display:'flex', gap:12, width:'100%', textAlign:'left', font:'inherit', color:'var(--text)', background: here ? 'var(--accent-bg)' : 'transparent',
+          border:'none', borderBottom:'1px solid var(--border)', borderRadius: here ? 10 : 0, padding: here ? '12px 10px' : '12px 0', cursor: onPick ? 'pointer' : 'default' }}>
+        <span style={{ flex:'none', width:26, height:26, borderRadius:'50%', background: here ? 'var(--accent)' : 'var(--accent-bg)', color: here ? '#fff' : 'var(--accent)',
+          display:'flex', alignItems:'center', justifyContent:'center', fontSize:'.8rem', fontWeight:700, marginTop:1 }}>{i + 1}</span>
+        <span style={{ flex:1, fontSize:'1rem', lineHeight:1.55 }}>{t}{here && <span style={{ display:'block', fontSize:'.75rem', fontWeight:700, color:'var(--accent)', marginTop:4 }}>You're here</span>}</span>
+      </Row></li>);
+    })}
+  </ol>);
+
   const pct = Math.round(step / last * 100);
   const body = (() => {
     if (step === 0) return (<div>
@@ -4021,6 +4036,7 @@ function CookingMode({ recipe, T, step, setStep, onClose, onFinish }) {
       {recipe.notes && <div style={{ background:'var(--warning-bg)', color:'var(--text)', borderRadius:12, padding:'12px 14px', marginBottom:16, fontSize:'.95rem', lineHeight:1.5 }}>
         <div style={{display:'flex',alignItems:'center',gap:6,fontWeight:700,marginBottom:4,color:'var(--warning)'}}>{Icon.pencil} Notes from last time</div>{recipe.notes}</div>}
       {ings.length > 0 && <>
+        <div style={{ ...sectionHead, marginTop:0 }}>Ingredients</div>
         <div style={{ fontSize:'.85rem', color:'var(--text-muted)', marginBottom:6 }}>Tick things off as you get them out</div>
         {ings.map((ing, i) => (
           <div key={i} style={{ ...S.checkRow, cursor:'pointer', padding:'12px 0' }} onClick={() => setGot(g => ({ ...g, [i]: !g[i] }))}>
@@ -4028,6 +4044,11 @@ function CookingMode({ recipe, T, step, setStep, onClose, onFinish }) {
             <span style={{ flex:1, fontSize:'1.05rem', ...(got[i] && { textDecoration:'line-through', color:'var(--text-muted)' }) }}>{ing.name}</span>
             <span style={{ color:'var(--text-muted)', fontVariantNumeric:'tabular-nums' }}>{ing.qty}</span>
           </div>))}
+      </>}
+      {steps.length > 0 && <>
+        <div style={sectionHead}>Method</div>
+        <div style={{ fontSize:'.85rem', color:'var(--text-muted)', marginBottom:4 }}>Read it through first. You'll go step by step once you start.</div>
+        <MethodList />
       </>}
       {steps.length === 0 && <p style={{ color:'var(--text-muted)', marginTop:16 }}>This recipe has no method steps yet. Add some by editing the recipe.</p>}
     </div>);
@@ -4064,7 +4085,7 @@ function CookingMode({ recipe, T, step, setStep, onClose, onFinish }) {
       <div style={{ maxWidth:720, width:'100%', margin:'0 auto', padding:'10px 16px 0', display:'flex', alignItems:'center', gap:10 }}>
         <button style={S.overlayClose} onClick={onClose} aria-label="Exit cooking mode">{Icon.x}</button>
         <div style={{ flex:1, minWidth:0, fontFamily:'Lora,Georgia,serif', fontWeight:600, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{recipe.name}</div>
-        {ings.length > 0 && step > 0 && step < last && <Btn secondary sm onClick={() => setShowIngs(true)}>Ingredients</Btn>}
+        {step > 0 && step < last && <Btn secondary sm onClick={() => setShowIngs(true)}>Whole recipe</Btn>}
       </div>
       <div style={{ maxWidth:720, width:'100%', margin:'10px auto 0', padding:'0 16px' }}>
         <div style={{ height:4, background:'var(--border)', borderRadius:4 }}><div style={{ height:4, width:pct+'%', background:'var(--accent)', borderRadius:4, transition:'width .2s' }} /></div>
@@ -4086,9 +4107,15 @@ function CookingMode({ recipe, T, step, setStep, onClose, onFinish }) {
       </div>
       {showIngs && <div style={{ ...S.overlayBackdrop, zIndex:160 }} onClick={e => { if (e.target === e.currentTarget) setShowIngs(false); }}>
         <div className="overlay-panel" style={S.overlayPanel}>
-          <div style={S.overlayHead}><h2 style={{ fontSize:'1.15rem' }}>Ingredients</h2><button style={S.overlayClose} aria-label="Close" onClick={() => setShowIngs(false)}>{Icon.x}</button></div>
-          {ings.map((ing, i) => (<div key={i} style={{ display:'flex', justifyContent:'space-between', padding:'10px 0', borderBottom:'1px solid var(--border)', fontSize:'1rem' }}>
-            <span>{ing.name}</span><span style={{ color:'var(--text-muted)' }}>{ing.qty}</span></div>))}
+          <div style={S.overlayHead}><h2 style={{ fontSize:'1.15rem' }}>{recipe.name}</h2><button style={S.overlayClose} aria-label="Close" onClick={() => setShowIngs(false)}>{Icon.x}</button></div>
+          {ings.length > 0 && <>
+            <div style={{ ...sectionHead, marginTop:0 }}>Ingredients</div>
+            {ings.map((ing, i) => (<div key={i} style={{ display:'flex', justifyContent:'space-between', gap:12, padding:'10px 0', borderBottom:'1px solid var(--border)', fontSize:'1rem' }}>
+              <span>{ing.name}</span><span style={{ color:'var(--text-muted)', flex:'none' }}>{ing.qty}</span></div>))}
+          </>}
+          <div style={{ ...sectionHead, ...(ings.length === 0 && { marginTop:0 }) }}>Method</div>
+          <div style={{ fontSize:'.82rem', color:'var(--text-muted)', marginBottom:4 }}>Tap a step to go to it.</div>
+          <MethodList current={step} onPick={n => { setStep(n); setShowIngs(false); }} />
         </div>
       </div>}
     </div>
