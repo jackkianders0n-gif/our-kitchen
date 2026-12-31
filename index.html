@@ -40,6 +40,8 @@ button{font-family:inherit;-webkit-tap-highlight-color:transparent}
 button:focus-visible,a:focus-visible,[role=button]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .hscroll{scrollbar-width:none}.hscroll::-webkit-scrollbar{display:none}
 .plan-cell:hover{box-shadow:inset 0 0 0 2px var(--accent)}
+.plan-cell.drop{box-shadow:inset 0 0 0 2px var(--accent);background:var(--accent-bg)!important}
+.hit{position:relative}.hit::after{content:'';position:absolute;inset:-9px}
 .plan-add{opacity:.35;transition:opacity .15s}.plan-cell:hover .plan-add{opacity:1}
 .side-row:hover{background:var(--bg)!important}
 input[type=search]::-webkit-search-cancel-button{opacity:.5}
@@ -78,7 +80,7 @@ const {useState,useEffect,useCallback,useMemo,useRef,createContext,useContext} =
 // ======================== CONFIG ========================
 const SUPABASE_URL = 'https://wvedhcuebfdfkhfvphlb.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_bkeGnvruQEz3MsVDZiJ03g_bhXXDjgC';
-const APP_VERSION = '1.17.0';
+const APP_VERSION = '1.18.0';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, storageKey: 'kitchen-auth' }
 });
@@ -249,7 +251,7 @@ const S = {
   fieldRow: { display:'flex',gap:10 },
   sectionTitle: { fontSize:'.75rem',fontWeight:700,textTransform:'uppercase',letterSpacing:'.06em',color:'var(--text-muted)',margin:'18px 0 8px' },
   weekNav: { display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,marginBottom:16 },
-  weekBtn: { background:'var(--accent-bg)',color:'var(--accent)',border:'none',cursor:'pointer',width:34,height:34,borderRadius:'50%',fontSize:'1rem',
+  weekBtn: { background:'var(--accent-bg)',color:'var(--accent)',border:'none',cursor:'pointer',width:40,height:40,borderRadius:'50%',fontSize:'1rem',
     display:'flex',alignItems:'center',justifyContent:'center' },
   dayName: { fontWeight:700,fontSize:'.78rem',textTransform:'uppercase',letterSpacing:'.06em',color:'var(--text-muted)',marginBottom:6 },
   mealCell: { flex:1,minWidth:0,padding:'10px 12px',background:'var(--surface)',border:'1px solid var(--border)',borderRadius:10,cursor:'pointer',transition:'border-color .15s' },
@@ -257,8 +259,8 @@ const S = {
   itemRow: { display:'flex',alignItems:'center',gap:12,padding:'12px 0',borderBottom:'1px solid var(--border)' },
   itemName: { fontWeight:500,fontSize:'.9rem' },
   itemMeta: { fontSize:'.78rem',color:'var(--text-muted)',marginTop:2 },
-  checkRow: { display:'flex',alignItems:'center',gap:12,padding:'10px 0',borderBottom:'1px solid var(--border)' },
-  checkbox: { width:22,height:22,borderRadius:6,border:'2px solid var(--border)',flexShrink:0,cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',
+  checkRow: { display:'flex',alignItems:'center',gap:12,padding:'12px 0',borderBottom:'1px solid var(--border)' },
+  checkbox: { width:24,height:24,borderRadius:6,border:'2px solid var(--border)',flexShrink:0,cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',
     transition:'all .15s',background:'none' },
   checkboxOn: { background:'var(--accent)',borderColor:'var(--accent)',color:'var(--accent-text)' },
   empty: { textAlign:'center',padding:'48px 16px',color:'var(--text-muted)' },
@@ -300,6 +302,10 @@ const Icon = {
 };
 const svgI = (children, size = 18) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{flexShrink:0}}>{children}</svg>;
 Object.assign(Icon, {
+  grip: svgI(<><circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/></>),
+  move: svgI(<><path d="M5 9l-3 3 3 3"/><path d="M19 9l3 3-3 3"/><path d="M2 12h20"/></>),
+  minus: svgI(<path d="M5 12h14"/>, 16),
+  copySm: svgI(<><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></>, 16),
   chef: svgI(<><path d="M17 21a1 1 0 0 0 1-1v-5.35c0-.46.32-.84.73-1.04a4 4 0 0 0-2.13-7.59 5 5 0 0 0-9.2 0 4 4 0 0 0-2.13 7.59c.41.2.73.58.73 1.04V20a1 1 0 0 0 1 1Z"/><path d="M6 17h12"/></>),
   sparkles: svgI(<><path d="M12 3l1.8 4.9L18.7 9.7 13.8 11.5 12 16.4 10.2 11.5 5.3 9.7 10.2 7.9z"/><path d="M19 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/></>, 16),
   cart: svgI(<><circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/></>, 16),
@@ -1199,6 +1205,36 @@ function useKitchenData(userId, sessionUserId) {
 
 // ======================== SHARED COMPONENTS ========================
 const overlayStack = [];
+const kbd = { display:'inline-block', minWidth:20, padding:'1px 6px', margin:'0 1px', border:'1px solid var(--border)', borderBottomWidth:2, borderRadius:6, fontFamily:'inherit', fontSize:'.78em', fontWeight:600, textAlign:'center', background:'var(--surface)', color:'var(--text)' };
+// Single-key shortcuts only when not typing, with no panel or cooking mode open
+const isTyping = t => !!t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable);
+const shortcutOk = e => !e.ctrlKey && !e.metaKey && !e.altKey && !e.defaultPrevented && !isTyping(e.target) && !overlayStack.length && !document.querySelector('[data-cooking]');
+function Stepper({ value, onChange, min = 1, max = 99, label }) {
+  const b = { width:32, height:32, borderRadius:'50%', border:'1px solid var(--border)', background:'var(--surface)', color:'var(--text)', cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0 };
+  return (<div role="group" aria-label={label} style={{display:'inline-flex',alignItems:'center',gap:8}}>
+    <button type="button" className="hit" aria-label={`Fewer ${label.toLowerCase()}`} style={{...b,opacity:value<=min?.4:1}} disabled={value <= min} onClick={() => onChange(Math.max(min, value - 1))}>{Icon.minus}</button>
+    <span aria-live="polite" style={{minWidth:22,textAlign:'center',fontWeight:600,fontVariantNumeric:'tabular-nums'}}>{value}</span>
+    <button type="button" className="hit" aria-label={`More ${label.toLowerCase()}`} style={{...b,opacity:value>=max?.4:1}} disabled={value >= max} onClick={() => onChange(Math.min(max, value + 1))}>{Icon.plusSm}</button>
+  </div>);
+}
+// Swipe right / left on a touch screen (a mouse is unaffected)
+function SwipeRow({ onRight, onLeft, rightLabel, leftLabel, children, style }) {
+  const [dx, setDx] = useState(0), st = useRef(null), dxRef = useRef(0);
+  const set = v => { dxRef.current = v; setDx(v); };
+  return (<div style={{position:'relative',overflow:'hidden'}}>
+    {dx !== 0 && <div aria-hidden="true" style={{position:'absolute',inset:0,display:'flex',alignItems:'center',gap:6,padding:'0 14px',fontWeight:600,fontSize:'.85rem',
+      justifyContent: dx > 0 ? 'flex-start' : 'flex-end', background: dx > 0 ? 'var(--success-bg)' : 'var(--danger-bg)', color: dx > 0 ? 'var(--success)' : 'var(--danger)'}}>
+      {dx > 0 ? <>{Icon.check2} {rightLabel}</> : <>{leftLabel} {Icon.x}</>}</div>}
+    <div style={{...style, position:'relative', background:'var(--bg)', touchAction:'pan-y', transform: dx ? `translateX(${dx}px)` : undefined, transition: st.current?.dir === 'h' ? 'none' : 'transform .2s'}}
+      onTouchStart={e => { const t = e.touches[0]; st.current = { x: t.clientX, y: t.clientY, dir: null }; }}
+      onTouchMove={e => { const s = st.current; if (!s) return; const t = e.touches[0], ddx = t.clientX - s.x, ddy = t.clientY - s.y;
+        if (!s.dir) { if (Math.abs(ddx) < 10 && Math.abs(ddy) < 10) return; s.dir = Math.abs(ddx) > Math.abs(ddy) * 1.2 ? 'h' : 'v'; }
+        if (s.dir === 'h') set(Math.max(onLeft ? -160 : 0, Math.min(onRight ? 160 : 0, ddx))); }}
+      onTouchEnd={() => { const s = st.current, d = dxRef.current; st.current = null; set(0);
+        if (s?.dir === 'h') { if (d > 80 && onRight) onRight(); else if (d < -80 && onLeft) onLeft(); } }}
+      onTouchCancel={() => { st.current = null; set(0); }}>{children}</div>
+  </div>);
+}
 function Overlay({open, onClose, title, wide, children}) {
   const closeRef = useRef(onClose); closeRef.current = onClose;
   useEffect(() => {
@@ -1217,10 +1253,10 @@ function Overlay({open, onClose, title, wide, children}) {
   if(!open) return null;
   return (
     <div className="overlay-backdrop" style={S.overlayBackdrop} onClick={e=>{if(e.target===e.currentTarget)onClose()}}>
-      <div className="overlay-panel" style={{...S.overlayPanel, ...(wide&&{maxWidth:640})}}>
+      <div className="overlay-panel" style={{...S.overlayPanel, ...(wide&&{maxWidth: wide === 'xl' ? 920 : 640})}}>
         <div style={S.overlayHead}>
           <h2 style={{fontSize:'1.15rem'}}>{title}</h2>
-          <button style={S.overlayClose} onClick={onClose} aria-label="Close">{Icon.x}</button>
+          <button className="hit" style={S.overlayClose} onClick={onClose} aria-label="Close">{Icon.x}</button>
         </div>
         {children}
       </div>
@@ -1627,12 +1663,35 @@ function parseQty(q) {
   if (unit === 'can') unit = 'tin';
   return { n, unit };
 }
+// Whole numbers stay as they are; scaled amounts round to something you can measure (1½ tbsp, 335g)
+function fmtNum(x, metric) {
+  if (Math.abs(x - Math.round(x)) < 1e-9) return String(Math.round(x));
+  if (metric) return String(x >= 100 ? Math.round(x / 5) * 5 : x >= 10 ? Math.round(x) : Math.round(x * 10) / 10);
+  if (x > 0 && x < .2) return String(Math.round(x * 100) / 100);
+  const w = Math.floor(x), f = x - w;
+  const [v, g] = [[0, ''], [.25, '¼'], [1/3, '⅓'], [.5, '½'], [2/3, '⅔'], [.75, '¾'], [1, '']].reduce((b, o) => Math.abs(f - o[0]) < Math.abs(f - b[0]) ? o : b);
+  if (v === 1) return String(w + 1);
+  return g ? (w ? w + g : g) : String(w);
+}
 function fmtQty(n, unit) {
-  const num = x => String(Math.round(x * 100) / 100);
-  if (unit === 'g') return n >= 1000 ? num(n/1000) + 'kg' : num(n) + 'g';
-  if (unit === 'ml') return n >= 1000 ? num(n/1000) + 'l' : num(n) + 'ml';
-  if (!unit) return num(n);
-  return num(n) + ' ' + (n > 1 && PLURAL_UNITS[unit] ? PLURAL_UNITS[unit] : unit);
+  const big = x => String(Math.round(x * 100) / 100);
+  if (unit === 'g') return n >= 1000 ? big(n/1000) + 'kg' : fmtNum(n, true) + 'g';
+  if (unit === 'ml') return n >= 1000 ? big(n/1000) + 'l' : fmtNum(n, true) + 'ml';
+  if (!unit) return fmtNum(n);
+  return fmtNum(n) + ' ' + (n > 1 && PLURAL_UNITS[unit] ? PLURAL_UNITS[unit] : unit);
+}
+// How many a recipe makes, from "4", "Serves 4" or "4-6"
+function servingsOf(r) { const m = String(r?.servings ?? '').match(/\d+(?:\.\d+)?/); const n = m ? parseFloat(m[0]) : 0; return n > 0 ? n : null; }
+// "200g" x 1.5 -> "300g"; "2 large" x 2 -> "4 large"; "a pinch" stays as it is
+function scaleQty(q, f) {
+  if (!q || !String(q).trim() || !f || Math.abs(f - 1) < 1e-6) return q;
+  const t = String(q).trim();
+  const lead = t.match(/^(\d+(?:\.\d+)?|\d+\/\d+|[½¼¾⅓⅔])(\s*[½¼¾⅓⅔])?(\s+(?:large|small|medium|big|heaped|level|rounded|generous)\b.*)$/i);
+  if (!lead) { const p = parseQty(t); if (p) return fmtQty(p.n * f, p.unit); }
+  const m = lead || t.match(/^(\d+(?:\.\d+)?|\d+\/\d+|[½¼¾⅓⅔])(\s*[½¼¾⅓⅔])?(.*)$/);
+  if (!m) return q;
+  const base = parseQty(m[1] + (m[2] || '').trim()); if (!base) return q;
+  return fmtNum(base.n * f) + m[3];
 }
 // Add up quantities that share a unit: ["300g","200g","1 tin"] -> "500g + 1 tin"
 function combineQty(qtys) {
@@ -1647,16 +1706,18 @@ function combineQty(qtys) {
 }
 // Meals in a week that need shopping for. Meal prep counts once, however many lunches it covers.
 function weekMeals(plan, recipeMap) {
-  const cells = plan?.cells || {}, mp = plan?.mealPrep, out = [];
+  const cells = plan?.cells || {}, mp = plan?.mealPrep, out = [], sv = plan?.servings || {};
+  const factor = (key, r) => { const want = +sv[key], has = servingsOf(r); return want > 0 && has ? want / has : 1; };
   let prepAdded = false;
   DAYS.forEach((day, di) => MEALS.forEach(meal => {
     cellRecipeIds(cells[`${day}-${meal}`]).forEach((id, i) => {
       if (!recipeMap[id]) return;
       if (mp && meal === 'Lunch' && id === mp.recipeId && (mp.days || []).includes(day)) {
-        if (!prepAdded) { prepAdded = true; out.push({ key: 'mealprep', recipe: recipeMap[id], label: 'Meal prep', di: Math.min(...mp.days.map(d => DAYS.indexOf(d))) }); }
+        if (!prepAdded) { prepAdded = true; const first = DAYS[Math.min(...mp.days.map(d => DAYS.indexOf(d)))];
+          out.push({ key: 'mealprep', recipe: recipeMap[id], label: 'Meal prep', di: DAYS.indexOf(first), factor: factor(`${first}-Lunch`, recipeMap[id]) }); }
         return;
       }
-      out.push({ key: `${day}-${meal}${i ? '-' + i : ''}`, recipe: recipeMap[id], label: `${day} ${meal.toLowerCase()}`, di });
+      out.push({ key: `${day}-${meal}${i ? '-' + i : ''}`, recipe: recipeMap[id], label: `${day} ${meal.toLowerCase()}`, di, factor: factor(`${day}-${meal}`, recipeMap[id]) });
     });
   }));
   // Snacks for the week: a recipe's ingredients, or the snack itself (e.g. "Crisps") as something to buy
@@ -1674,7 +1735,8 @@ function combineIngredients(meals) {
     const k = ingKey(ing.name);
     if (!map.has(k)) map.set(k, { key: k, names: [], qtys: [], from: [] });
     // "Garlic cloves: 2" is 2 cloves, so it adds up with "Garlic: 3 cloves"
-    const qty = /\bcloves?\b/i.test(ing.name) && /^\s*\d+(?:\.\d+)?\s*$/.test(ing.qty || '') ? ing.qty.trim() + ' cloves' : ing.qty;
+    const q0 = /\bcloves?\b/i.test(ing.name) && /^\s*\d+(?:\.\d+)?\s*$/.test(ing.qty || '') ? ing.qty.trim() + ' cloves' : ing.qty;
+    const qty = m.factor && m.factor !== 1 ? scaleQty(q0, m.factor) : q0;
     const e = map.get(k), src = m.recipe.fromName || m.recipe.name; e.names.push(ing.name); e.qtys.push(qty); if (!e.from.includes(src)) e.from.push(src);
   }));
   return [...map.values()].map(({ names, ...e }) => ({ ...e, name: ingLabel(names), qty: combineQty(e.qtys) }));
@@ -1776,6 +1838,10 @@ function PlanTab({data, update, isDesktop, cook}) {
   const [showHistory, setShowHistory] = useState(false);
   const [surprise, setSurprise] = useState(null); // {id, why, seen:[]}
   const [undo, setUndo] = useState(null); // {weekKey, filled:{key:id}, prevPlanned:{id:lastPlanned}}
+  const [moving, setMoving] = useState(null); // the slot being moved, e.g. 'Mon-Dinner'
+  const [moveTo, setMoveTo] = useState(0);    // 0: this week, 1: the week after
+  const [dragFrom, setDragFrom] = useState(null), [dragOver, setDragOver] = useState(null);
+  const [toast, setToast] = useFlash();
 
   const weekStart = useMemo(() => addWeeks(getWeekStart(), weekOffset), [weekOffset]);
   const weekKey = fmtDate(weekStart);
@@ -1794,6 +1860,46 @@ function PlanTab({data, update, isDesktop, cook}) {
     update('mealplans', mp => { const p = mp[weekKey] || {}; return { ...mp, [weekKey]: { ...fn(p), updatedAt: new Date().toISOString() } }; });
   }
   const setCells = fn => setWeek(p => ({ ...p, cells: fn(p.cells || {}) }));
+  // Move a meal to another slot (this week or another), swapping with whatever is there.
+  // How many it's feeding goes with it.
+  function moveMeal(fromWk, from, toWk, to) {
+    if (fromWk === toWk && from === to) return;
+    update('mealplans', mp => {
+      const now = new Date().toISOString(), same = fromWk === toWk;
+      const A = mp[fromWk] || {}, B = same ? A : (mp[toWk] || {});
+      const ac = { ...(A.cells || {}) }, bc = same ? ac : { ...(B.cells || {}) };
+      const as = { ...(A.servings || {}) }, bs = same ? as : { ...(B.servings || {}) };
+      const va = ac[from], vb = bc[to], sa = as[from], sbv = bs[to];
+      const put = (o, k, v) => { if (v === undefined) delete o[k]; else o[k] = v; };
+      put(ac, from, vb); put(bc, to, va); put(as, from, sbv); put(bs, to, sa);
+      const out = { ...mp, [fromWk]: { ...A, cells: ac, servings: as, updatedAt: now } };
+      if (!same) out[toWk] = { ...B, cells: bc, servings: bs, updatedAt: now };
+      return out;
+    });
+  }
+  const slotName = (k, wk) => { const [d, m] = k.split('-'); return `${DAY_FULL[DAYS.indexOf(d)]} ${m.toLowerCase()}${wk !== weekKey ? ` (week of ${weekKeyDate(wk).toLocaleDateString('en-GB', { day:'numeric', month:'short' })})` : ''}`; };
+  function doMove(from, toWk, to) {
+    const there = (mealplans[toWk]?.cells || {})[to];
+    moveMeal(weekKey, from, toWk, to);
+    const what = cellLabels(cells[from], recipeMap, true).join(' + ') || 'Meal';
+    setToast({ msg: there !== undefined ? `Swapped with ${slotName(to, toWk)}` : `Moved ${what} to ${slotName(to, toWk)}`, undo: () => moveMeal(weekKey, from, toWk, to) });
+    setMoving(null);
+  }
+  // How many people a planned meal is feeding (scales its recipes and the shopping list)
+  const mealBase = key => { const r = cellRecipeIds(cells[key]).map(id => recipeMap[id]).find(r => servingsOf(r)); return r ? servingsOf(r) : null; };
+  const mealServes = key => +(plan.servings || {})[key] || mealBase(key);
+  const setServes = (key, n) => setWeek(p => { const sv = { ...(p.servings || {}) }; if (!n || n === mealBase(key)) delete sv[key]; else sv[key] = n; return { ...p, servings: sv }; });
+  // ← and → change week, T goes back to this week
+  useEffect(() => {
+    const onKey = e => {
+      if (!shortcutOk(e)) return;
+      if (e.key === 'ArrowLeft') { e.preventDefault(); setWeekOffset(w => w - 1); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); setWeekOffset(w => w + 1); }
+      else if (e.key === 't' || e.key === 'T') setWeekOffset(0);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   const markPlanned = ids => update('recipes', rs => rs.map(r => ids.includes(r.id) ? { ...r, lastPlanned: weekKey } : r));
 
   // Get meal prep history (last 12 weeks, excluding current)
@@ -1820,7 +1926,8 @@ function PlanTab({data, update, isDesktop, cook}) {
   function assign(val) {
     if(!picker) return;
     const key = `${picker.day}-${picker.meal}`;
-    setCells(c => { const n = {...c}; if(val) n[key] = val; else delete n[key]; return n; });
+    setWeek(p => { const n = { ...(p.cells || {}) }; if (val) n[key] = val; else delete n[key];
+      const sv = { ...(p.servings || {}) }; if (!val || val === '__OUT__') delete sv[key]; return { ...p, cells: n, servings: sv }; });
     if(cellRecipeId(val)) markPlanned([val]);
     setPicker(null); setSearch(''); setSurprise(null);
   }
@@ -2287,6 +2394,29 @@ function PlanTab({data, update, isDesktop, cook}) {
     </div>);
   }
 
+  // Choose where to move a meal: any slot this week or the week after
+  function MoveContent() {
+    const wk = moveTo ? fmtDate(addWeeks(weekStart, 1)) : weekKey;
+    const tc = (mealplans[wk] || {}).cells || {};
+    const what = cellLabels(cells[moving], recipeMap, true).join(' + ');
+    return (<div>
+      <p style={{...helpText,margin:'0 0 12px'}}>Move <b style={{color:'var(--text)'}}>{what}</b> to another day. If there's already something there, they swap.</p>
+      <Segmented value={moveTo} onChange={setMoveTo} options={[[0, weekOffset === 0 ? 'This week' : 'This week shown'], [1, 'The week after']]} />
+      <div style={{display:'grid',gridTemplateColumns:'auto 1fr 1fr',gap:6,marginTop:12,alignItems:'stretch'}}>
+        {DAYS.map((d, di) => (<React.Fragment key={d}>
+          <div style={{fontSize:'.8rem',fontWeight:600,color:'var(--text-muted)',display:'flex',alignItems:'center',paddingRight:4}}>{d} {dayDate(wk, d).getDate()}</div>
+          {MEALS.map(m => { const k = `${d}-${m}`, here = !moveTo && k === moving, v = tc[k], lab = v !== undefined ? cellLabels(v, recipeMap, true).join(' + ') : '';
+            return (<button key={m} disabled={here} onClick={() => doMove(moving, wk, k)} aria-label={`${here ? 'Currently ' : 'Move to '}${DAY_FULL[di]} ${m.toLowerCase()}${lab ? ` (swap with ${lab})` : ''}`}
+              style={{textAlign:'left',padding:'8px 10px',borderRadius:10,minHeight:48,cursor:here?'default':'pointer',fontFamily:'inherit',color:'var(--text)',minWidth:0,
+                border: here ? '2px solid var(--accent)' : v !== undefined ? '1px solid var(--border)' : '1px dashed var(--border)', background: here ? 'var(--accent-bg)' : v !== undefined ? 'var(--surface)' : 'transparent'}}>
+              <div style={{fontSize:'.62rem',fontWeight:600,textTransform:'uppercase',letterSpacing:'.05em',color:'var(--text-muted)'}}>{m}{here ? ' · now' : ''}</div>
+              <div style={{fontSize:'.8rem',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',color:lab?'var(--text)':'var(--text-muted)'}}>{lab || 'Empty'}</div>
+            </button>); })}
+        </React.Fragment>))}
+      </div>
+    </div>);
+  }
+
   // Shared recipe picker overlay content (used in both mobile and desktop)
   function RecipePickerContent() {
     const isLunch = picker?.meal === 'Lunch';
@@ -2316,12 +2446,18 @@ function PlanTab({data, update, isDesktop, cook}) {
           <div key={idx} style={{display:'flex',alignItems:'center',gap:10,padding:'6px 0',borderTop:idx?'1px solid var(--border)':'none'}}>
             {rec ? <RecipeThumb recipe={rec} size={36} radius={8} /> : <span style={{width:36,height:36,borderRadius:8,background:'var(--accent-bg)',color:'var(--accent)',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>{cellLeftover(it) ? Icon.repeat : Icon.utensils}</span>}
             <div style={{flex:1,minWidth:0,...S.itemName}}>{itemLabel(it, recipeMap, true)}</div>
-            {rec && <Btn primary sm onClick={()=>{setPicker(null);setSearch('');cook(rec.id)}}>{Icon.chef} Cook</Btn>}
+            {rec && <Btn primary sm onClick={()=>{const k=`${picker.day}-${picker.meal}`, sv=+(plan.servings||{})[k];setPicker(null);setSearch('');cook(rec.id, sv && servingsOf(rec) ? sv : null)}}>{Icon.chef} Cook</Btn>}
             {items.length > 1 && <button aria-label={`Remove ${itemLabel(it, recipeMap, true)}`} onClick={() => removeItem(idx)} style={{...S.removeBtn,flexShrink:0}}>{Icon.xSm}</button>}
           </div>); })}
       </div>}
+      {filled && mealBase(`${picker.day}-${picker.meal}`) && <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:12,margin:'-4px 0 14px'}}>
+        <div><div style={{fontSize:'.88rem',fontWeight:600}}>Feeding</div>
+          <div style={S.itemMeta}>Scales the recipe{cellRecipeIds(current).length > 1 ? 's' : ''} and the shopping list</div></div>
+        <Stepper label="People" value={mealServes(`${picker.day}-${picker.meal}`)} onChange={n => setServes(`${picker.day}-${picker.meal}`, n)} />
+      </div>}
       {filled && <p style={{fontSize:'.8rem',color:'var(--text-muted)',margin:'-6px 0 12px'}}>Tap a dish below to swap it in, or <b style={{color:'var(--accent)'}}>+</b> to add it alongside.</p>}
       <div style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:14}}>
+        {current && <Btn secondary sm onClick={()=>{ const k = `${picker.day}-${picker.meal}`; setPicker(null); setSearch(''); setMoveTo(0); setMoving(k); }}>{Icon.move} Move</Btn>}
         {current && <Btn danger sm onClick={()=>assign(null)}>Clear</Btn>}
         <Btn secondary sm onClick={()=>assign('__OUT__')}>{Icon.utensils} Eating out</Btn>
       </div>
@@ -2503,9 +2639,10 @@ function PlanTab({data, update, isDesktop, cook}) {
     const labels = items.map(i => itemLabel(i, recipeMap)).filter(Boolean);
     if (!labels.length) return null;
     const extra = labels.slice(1), all = labels.join(' and ');
+    const sv = +(plan.servings || {})[`${day}-${meal}`], feeds = sv ? `for ${sv}` : null;
     if (cellLeftover(first)) return { icon: Icon.repeat, text: labels[0], tag: 'Leftovers', extra, all };
     const r = itemRecipeId(first) && recipeMap[first];
-    return { text: labels[0], recipe: r || null, extra, all };
+    return { text: labels[0], recipe: r || null, extra, all: all + (feeds ? `, ${feeds}` : ''), tag: feeds };
   }
   const weekTitle = weekOffset === 0 ? 'This week' : weekOffset === 1 ? 'Next week' : weekOffset === -1 ? 'Last week' : fmtWeek(weekStart);
   function WeekNav() {
@@ -2545,13 +2682,20 @@ function PlanTab({data, update, isDesktop, cook}) {
               {dayInfo.map(d => {
                 const sl = slot(d.day, meal);
                 return (
-                  <div key={d.day} role="button" tabIndex={0} className="plan-cell" aria-label={`${DAY_FULL[d.di]} ${meal.toLowerCase()}: ${sl ? sl.all : 'empty'}`}
-                    style={{...S.planTableCell, ...(d.isToday && {background:'var(--accent-bg)'})}}
+                  <div key={d.day} role="button" tabIndex={0} className={'plan-cell' + (dragOver === `${d.day}-${meal}` && dragFrom !== dragOver ? ' drop' : '')} aria-label={`${DAY_FULL[d.di]} ${meal.toLowerCase()}: ${sl ? sl.all : 'empty'}`}
+                    style={{...S.planTableCell, ...(d.isToday && {background:'var(--accent-bg)'}), ...(dragFrom === `${d.day}-${meal}` && {opacity:.45}), ...(sl && {cursor:'grab'})}}
+                    draggable={!!cells[`${d.day}-${meal}`]} title={sl ? 'Click to change, or drag to another day' : undefined}
+                    onDragStart={e => { const k = `${d.day}-${meal}`; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', k); setDragFrom(k); }}
+                    onDragEnd={() => { setDragFrom(null); setDragOver(null); }}
+                    onDragOver={e => { if (!dragFrom) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; const k = `${d.day}-${meal}`; if (dragOver !== k) setDragOver(k); }}
+                    onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget)) setDragOver(o => o === `${d.day}-${meal}` ? null : o); }}
+                    onDrop={e => { e.preventDefault(); const k = `${d.day}-${meal}`, from = dragFrom; setDragFrom(null); setDragOver(null); if (from && from !== k) doMove(from, weekKey, k); }}
                     onClick={()=>openPicker(d.day,meal)} onKeyDown={e=>slotKey(e,d.day,meal)}>
                     {sl ? <div style={{minWidth:0,maxWidth:'100%',display:'flex',alignItems:'center',gap:5,justifyContent:'center',color:sl.muted?'var(--text-muted)':'var(--text)',opacity:d.isPast?.55:1}}>
                           {sl.icon}<span title={sl.tag} style={{fontSize:'.82rem',fontWeight:sl.recipe?500:400,overflow:'hidden',display:'-webkit-box',WebkitLineClamp:2,WebkitBoxOrient:'vertical'}}>{sl.text}</span></div>
                       : <span className="plan-add" style={{color:'var(--text-muted)',display:'flex'}}>{Icon.plusSm}</span>}
                     {sl?.extra?.length > 0 && <div style={{fontSize:'.72rem',color:'var(--text-muted)',maxWidth:'100%',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',opacity:d.isPast?.55:1}}>+ {sl.extra.join(', ')}</div>}
+                    {sl?.tag && !sl.icon && <div style={{fontSize:'.7rem',color:'var(--text-muted)',opacity:d.isPast?.55:1}}>{sl.tag}</div>}
                     {meal === 'Dinner' && !d.isPast && <div style={{maxWidth:'100%'}}><CalLine day={cal[d.di]} center /></div>}
                   </div>
                 );
@@ -2572,6 +2716,8 @@ function PlanTab({data, update, isDesktop, cook}) {
         <Overlay open={snackOpen} onClose={()=>{setSnackOpen(false);setSnackSearch('')}} title="Snacks for the week">
           {snackOpen && SnackPickerContent()}
         </Overlay>
+        <Overlay open={!!moving} onClose={()=>setMoving(null)} title={moving ? `Move ${slotName(moving, weekKey)}` : ''}>{moving && MoveContent()}</Overlay>
+        <Toast flash={toast} onDone={() => setToast(null)} />
         <Overlay open={!!picker} onClose={()=>{setPicker(null);setSearch('')}} title={picker?`${DAY_FULL[DAYS.indexOf(picker.day)]} ${picker.meal.toLowerCase()}`:''}>
           {picker && RecipePickerContent()}
         </Overlay>
@@ -2604,7 +2750,7 @@ function PlanTab({data, update, isDesktop, cook}) {
             const sl = slot(d.day, meal), hasCal = !d.isPast && (cal[d.di].evening.length + cal[d.di].allDay.length) > 0;
             return (
               <button key={meal} onClick={()=>openPicker(d.day,meal)} aria-label={`${DAY_FULL[d.di]} ${meal.toLowerCase()}: ${sl ? sl.all : 'empty'}${hasCal && meal === 'Dinner' ? '. ' + [...cal[d.di].evening, ...cal[d.di].allDay].map(calText).join(', ') : ''}`}
-                style={{flex:1,minWidth:0,textAlign:'left',padding:'8px 11px',borderRadius:12,cursor:'pointer',minHeight:56,color:'var(--text)',
+                style={{flex:1,minWidth:0,textAlign:'left',padding:'10px 12px',borderRadius:12,cursor:'pointer',minHeight:60,color:'var(--text)',
                   border: sl ? '1px solid var(--border)' : '1px dashed var(--border)', background: sl ? 'var(--surface)' : 'transparent'}}>
                 <div style={{fontSize:'.64rem',fontWeight:600,textTransform:'uppercase',letterSpacing:'.05em',color:'var(--text-muted)',marginBottom:3,whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{meal}{sl?.tag && ` · ${sl.tag}`}</div>
                 {sl ? <div style={{display:'flex',alignItems:'center',gap:5,fontSize:'.86rem',fontWeight:sl.recipe?500:400,color:sl.muted?'var(--text-muted)':'var(--text)',minWidth:0}}>
@@ -2631,7 +2777,9 @@ function PlanTab({data, update, isDesktop, cook}) {
       <Overlay open={snackOpen} onClose={()=>{setSnackOpen(false);setSnackSearch('')}} title="Snacks for the week">
         {snackOpen && SnackPickerContent()}
       </Overlay>
-      <Overlay open={!!picker} onClose={()=>{setPicker(null);setSearch('')}} title={picker?`${DAY_FULL[DAYS.indexOf(picker.day)]} ${picker.meal.toLowerCase()}`:''}>
+      <Overlay open={!!moving} onClose={()=>setMoving(null)} title={moving ? `Move ${slotName(moving, weekKey)}` : ''}>{moving && MoveContent()}</Overlay>
+        <Toast flash={toast} onDone={() => setToast(null)} />
+        <Overlay open={!!picker} onClose={()=>{setPicker(null);setSearch('')}} title={picker?`${DAY_FULL[DAYS.indexOf(picker.day)]} ${picker.meal.toLowerCase()}`:''}>
         {picker && RecipePickerContent()}
       </Overlay>
       <Overlay open={showShop} onClose={()=>setShowShop(false)} title={weekOffset === 1 ? 'Shopping for next week' : 'Shopping for this week'}>
@@ -2802,7 +2950,7 @@ function PhotoPicker({ image, onChange, onBusy }) {
   </div>);
 }
 
-function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared}) {
+function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared, nav, clearNav}) {
   const {recipes} = data;
   const meals = useMealHistory(data);
   const lastHad = id => meals.byKey['r:' + id]?.dates[0]?.date || '';
@@ -2810,7 +2958,9 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared}) {
   const [showHist, setShowHist] = useState(false);
   const [search, setSearch] = useState('');
   const [view, setView] = useState(null);
-  useEffect(() => setShowHist(false), [view]);
+  const [serves, setServes] = useState(null); // servings chosen on the recipe page
+  const [dragRow, setDragRow] = useState(null); // {list, idx} while reordering in the form
+  useEffect(() => { setShowHist(false); setServes(null); }, [view]);
   const [form, setForm] = useState(null);
   const [imp, setImp] = useState(null); // {url, busy, error, existingId}
   const [photoBusy, setPhotoBusy] = useState(false);
@@ -2842,6 +2992,20 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared}) {
   }
   useEffect(() => { if (sharedUrl) { setView(null); setImp({ url: sharedUrl }); runImport(sharedUrl); clearShared(); } }, [sharedUrl]);
 
+  useEffect(() => {
+    if (!nav) return;
+    clearNav();
+    if (nav.type === 'new' && !form) openAdd();
+    if (nav.type === 'search') { setView(null); focusField('input[placeholder="Search recipes"]'); }
+  }, [nav]);
+  // A photo can be shared by a recipe and its copy: only delete it when nothing uses it
+  const dropPhoto = (url, exceptId) => { if (url && !recipes.some(r => r.id !== exceptId && r.image === url)) removePhoto(url); };
+  function openDuplicate(r) {
+    const { id, createdAt, cookLog, lastCooked, lastPlanned, rating, notes, ...rest } = r;
+    setForm({ ...rest, name: `${r.name} (copy)`, category: recipeMain(r), tags: r.tags || [],
+      ingredients: r.ingredients?.length ? r.ingredients.map(i => ({ ...i })) : [{ name:'', qty:'' }], method: r.method?.length ? [...r.method] : [''] });
+    origImage.current = r.image || null; setView('add');
+  }
   function openAdd() {
     setForm({name:'',servings:'4',prepTime:'',cookTime:'',category:'Other',tags:[],ingredients:[{name:'',qty:''}],method:['']});
     origImage.current = null; setView('add');
@@ -2855,12 +3019,12 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared}) {
   function cancelForm() {
     if (photoBusy) return;
     if (form && origForm.current && JSON.stringify(form) !== origForm.current && !confirm(view === 'edit' ? 'Discard your changes to this recipe?' : 'Discard this recipe?')) return;
-    if (form?.image && form.image !== origImage.current) removePhoto(form.image);
+    if (form?.image && form.image !== origImage.current) dropPhoto(form.image);
     setView(null); setForm(null);
   }
   function saveRecipe() {
     if(!form?.name?.trim() || photoBusy) return;
-    if (origImage.current && origImage.current !== form.image) removePhoto(origImage.current);
+    if (origImage.current && origImage.current !== form.image) dropPhoto(origImage.current, form.id);
     const rec = {
       name:form.name.trim(), servings:form.servings||'4', prepTime:form.prepTime||'', cookTime:form.cookTime||'',
       category:form.category||'Other', tags:(form.tags||[]).filter(t => TAGS.includes(t)),
@@ -2879,17 +3043,17 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared}) {
 
   function deleteRecipe(id) {
     if(!confirm('Delete this recipe?')) return;
-    removePhoto(recipes.find(r => r.id === id)?.image);
+    dropPhoto(recipes.find(r => r.id === id)?.image, id);
     update('recipes', rs => rs.filter(r => r.id!==id));
     setView(null);
   }
   function setRecipeField(id, k, v) { update('recipes', rs => rs.map(r => r.id===id ? {...r, [k]:v} : r)); }
 
-  function addToList(recipe) {
+  function addToList(recipe, f = 1) {
     if(!recipe.ingredients) return;
     update('shopping', list => {
       const items = recipe.ingredients.filter(i=>i.name.trim()).map(i => ({
-        id:genId(), name:i.name.trim(), qty:i.qty||'', category:guessCategory(i.name),
+        id:genId(), name:i.name.trim(), qty:scaleQty(i.qty||'', f), category:guessCategory(i.name),
         checked:false, fromRecipe:recipe.name, addedAt:new Date().toISOString()
       }));
       return [...list, ...items];
@@ -2918,6 +3082,22 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared}) {
   // view: null | 'add' | 'edit' | recipe id (looked up so the detail shows live data)
   const viewRecipe = typeof view==='string' && view!=='add' && view!=='edit' ? recipes.find(r=>r.id===view) : null;
 
+  function moveRow(list, from, to) {
+    setForm(p => { const a = [...p[list]]; if (to < 0 || to >= a.length || from === to) return p; const [x] = a.splice(from, 1); a.splice(to, 0, x); return { ...p, [list]: a }; });
+  }
+  function startRowDrag(e, list, idx) {
+    if (e.button !== undefined && e.button !== 0) return;
+    e.preventDefault();
+    let cur = idx; setDragRow({ list, idx });
+    const move = ev => {
+      const el = document.elementFromPoint(ev.clientX, ev.clientY)?.closest(`[data-row-list="${list}"]`);
+      const to = el ? +el.dataset.row : NaN;
+      if (isNaN(to) || to === cur) return;
+      moveRow(list, cur, to); cur = to; setDragRow({ list, idx: to });
+    };
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); setDragRow(null); };
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
+  }
   function RecipeForm() {
     const f = form;
     const set = (k,v) => setForm(p=>({...p,[k]:v}));
@@ -2933,6 +3113,10 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared}) {
     function onIngKey(e, i, field) {
       if (saveKey(e)) return;
       const a = f.ingredients, cur = a[i];
+      if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+        e.preventDefault(); const to = i + (e.key === 'ArrowUp' ? -1 : 1); if (to < 0 || to >= a.length) return;
+        moveRow('ingredients', i, to); focusField(field === 'qty' ? `[data-ing-qty="${to}"]` : `[data-ing="${to}"]`); return;
+      }
       if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
         e.preventDefault();
         if (emptyIng(cur)) return;
@@ -2955,6 +3139,10 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared}) {
     function onStepKey(e, i) {
       if (saveKey(e)) return;
       const a = f.method;
+      if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+        e.preventDefault(); const to = i + (e.key === 'ArrowUp' ? -1 : 1); if (to < 0 || to >= a.length) return;
+        moveRow('method', i, to); focusField(`[data-step="${to}"]`); return;
+      }
       if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
         e.preventDefault();
         if (!a[i].trim()) return;
@@ -2998,22 +3186,26 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared}) {
       </div>
       <div style={S.sectionTitle}>Ingredients</div>
       {f.ingredients.map((ing,i) => (
-        <div key={i} style={S.ingRow}>
+        <div key={i} data-row-list="ingredients" data-row={i} style={{...S.ingRow, ...(dragRow?.list==='ingredients' && dragRow.idx===i && {opacity:.55})}}>
+          {f.ingredients.length>1 && <span role="button" aria-label={`Drag to reorder ${ing.name || 'ingredient ' + (i+1)}`} title="Drag to reorder (or Alt+↑/↓)" onPointerDown={e=>startRowDrag(e,'ingredients',i)}
+            style={{cursor:'grab',touchAction:'none',color:'var(--text-muted)',display:'flex',alignItems:'center',padding:'10px 2px',margin:'0 -2px',flexShrink:0,userSelect:'none'}}>{Icon.grip}</span>}
           <input style={{flex:2}} placeholder="Ingredient" value={ing.name} data-ing={i} enterKeyHint="next" aria-label={`Ingredient ${i+1}`}
             onChange={e=>updateIng(i,'name',e.target.value)} onKeyDown={e=>onIngKey(e,i,'name')} onPaste={e=>onIngPaste(e,i)} />
           <input style={{flex:1}} placeholder="Qty" value={ing.qty} data-ing-qty={i} enterKeyHint="next" aria-label={`Quantity ${i+1}`}
             onChange={e=>updateIng(i,'qty',e.target.value)} onKeyDown={e=>onIngKey(e,i,'qty')} />
-          {f.ingredients.length>1 && <button style={S.removeBtn} aria-label="Remove ingredient" onClick={()=>rmIng(i)}>{Icon.xSm}</button>}
+          {f.ingredients.length>1 && <button className="hit" style={S.removeBtn} aria-label="Remove ingredient" onClick={()=>rmIng(i)}>{Icon.xSm}</button>}
         </div>
       ))}
       <button style={S.btnGhost} onClick={addIng}>+ Add ingredient</button>
       <p style={{...helpText,margin:'2px 0 0'}}>Press Enter for the next one. You can also paste a whole list.</p>
       <div style={S.sectionTitle}>Method</div>
       {f.method.map((step,i) => (
-        <div key={i} style={S.ingRow}>
+        <div key={i} data-row-list="method" data-row={i} style={{...S.ingRow, ...(dragRow?.list==='method' && dragRow.idx===i && {opacity:.55})}}>
+          {f.method.length>1 && <span role="button" aria-label={`Drag to reorder ${'step ' + (i+1)}`} title="Drag to reorder (or Alt+↑/↓)" onPointerDown={e=>startRowDrag(e,'method',i)}
+            style={{cursor:'grab',touchAction:'none',color:'var(--text-muted)',display:'flex',alignItems:'center',padding:'10px 2px',margin:'0 -2px',flexShrink:0,userSelect:'none'}}>{Icon.grip}</span>}
           <input style={{flex:1}} placeholder={`Step ${i+1}`} value={step} data-step={i} enterKeyHint="next" aria-label={`Step ${i+1}`}
             onChange={e=>updateStep(i,e.target.value)} onKeyDown={e=>onStepKey(e,i)} onPaste={e=>onStepPaste(e,i)} />
-          {f.method.length>1 && <button style={S.removeBtn} aria-label="Remove step" onClick={()=>rmStep(i)}>{Icon.xSm}</button>}
+          {f.method.length>1 && <button className="hit" style={S.removeBtn} aria-label="Remove step" onClick={()=>rmStep(i)}>{Icon.xSm}</button>}
         </div>
       ))}
       <button style={S.btnGhost} onClick={addStep}>+ Add step</button>
@@ -3024,16 +3216,17 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared}) {
   }
 
   function RecipeDetail({recipe}) {
+    const base = servingsOf(recipe), shown = serves || base, f = base && shown ? shown / base : 1;
     return (<div>
       {recipe.image && <img src={recipe.image} alt="" referrerPolicy="no-referrer" onError={e=>{e.currentTarget.style.display='none'}}
         style={{width:'100%',maxHeight:220,objectFit:'cover',borderRadius:12,marginBottom:14,display:'block',background:'var(--border)'}} />}
-      <Btn primary style={{width:'100%',padding:'14px',fontSize:'1rem',marginBottom:16}} onClick={()=>{setView(null);cook(recipe.id)}}>{Icon.chef} Start cooking</Btn>
+      <Btn primary style={{width:'100%',padding:'14px',fontSize:'1rem',marginBottom:16}} onClick={()=>{setView(null);cook(recipe.id, f !== 1 ? shown : null)}}>{Icon.chef} Start cooking</Btn>
       <div style={{display:'flex',alignItems:'center',gap:6,flexWrap:'wrap'}}>
         {recipeMain(recipe) !== 'Other' && <span style={{...S.tag,background:(MAIN_COLORS[recipeMain(recipe)]||MAIN_COLORS.Other)+'24',color:MAIN_COLORS[recipeMain(recipe)]||MAIN_COLORS.Other}}>{recipeMain(recipe)}</span>}
         {(recipe.tags||[]).filter(t => TAGS.includes(t)).map(t => <span key={t} style={S.tag}>{t}</span>)}
       </div>
       <div style={{display:'flex',gap:16,flexWrap:'wrap',margin:'12px 0 4px'}}>
-        {recipe.servings && <span style={{fontSize:'.82rem',color:'var(--text-muted)',display:'inline-flex',alignItems:'center',gap:5}}>{Icon.users}<strong style={{color:'var(--text)',fontWeight:600}}>{recipe.servings}</strong> servings</span>}
+        {recipe.servings && !base && <span style={{fontSize:'.82rem',color:'var(--text-muted)',display:'inline-flex',alignItems:'center',gap:5}}>{Icon.users}<strong style={{color:'var(--text)',fontWeight:600}}>{recipe.servings}</strong> servings</span>}
         {recipe.prepTime && <span style={{fontSize:'.82rem',color:'var(--text-muted)',display:'inline-flex',alignItems:'center',gap:5}}>{Icon.clock}<strong style={{color:'var(--text)',fontWeight:600}}>{recipe.prepTime}</strong> prep</span>}
         {recipe.cookTime && <span style={{fontSize:'.82rem',color:'var(--text-muted)',display:'inline-flex',alignItems:'center',gap:5}}>{!recipe.prepTime && Icon.clock}<strong style={{color:'var(--text)',fontWeight:600}}>{recipe.cookTime}</strong> cook</span>}
       </div>
@@ -3050,15 +3243,21 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared}) {
       {showHist && meals.byKey['r:' + recipe.id] && <div style={{display:'flex',flexWrap:'wrap',gap:6,padding:'10px 0',borderBottom:'1px solid var(--border)'}}>
         {meals.byKey['r:' + recipe.id].dates.slice(0, 24).map(d => <span key={d.date} style={{...S.tag,fontWeight:500,color:'var(--text)'}}>{fmtDay(d.date)}{d.meal ? ' · ' + d.meal.toLowerCase() : ''}</span>)}
       </div>}
-      {recipe.ingredients?.length>0 && (<>
-        <div style={S.sectionTitle}>Ingredients</div>
-        {recipe.ingredients.map((ing,i) => (
-          <div key={i} style={{display:'flex',justifyContent:'space-between',padding:'6px 0',borderBottom:'1px solid var(--border)',fontSize:'.88rem'}}>
-            <span>{ing.name}</span><span style={{color:'var(--text-muted)',fontVariantNumeric:'tabular-nums'}}>{ing.qty}</span>
-          </div>
-        ))}
-      </>)}
-      {recipe.method?.length>0 && (<>
+      <div style={isDesktop ? {display:'grid',gridTemplateColumns:'minmax(0,5fr) minmax(0,7fr)',gap:28,alignItems:'start'} : {}}>
+      {recipe.ingredients?.length>0 && (<div>
+        <div style={{...S.sectionTitle,display:'flex',alignItems:'center',justifyContent:'space-between',gap:10,flexWrap:'wrap'}}>
+          <span>Ingredients</span>
+          {base && <span style={{display:'inline-flex',alignItems:'center',gap:8,textTransform:'none',letterSpacing:0,fontWeight:500,fontSize:'.8rem',color:'var(--text-muted)'}}>
+            Serves <Stepper label="Servings" value={shown} onChange={setServes} />
+            {f !== 1 && <button style={{...S.btnGhost,padding:0,fontSize:'.78rem',color:'var(--accent)'}} onClick={() => setServes(null)}>Reset</button>}</span>}
+        </div>
+        {recipe.ingredients.map((ing,i) => { const q = scaleQty(ing.qty, f), ch = q !== ing.qty; return (
+          <div key={i} style={{display:'flex',justifyContent:'space-between',gap:12,padding:'6px 0',borderBottom:'1px solid var(--border)',fontSize:'.88rem'}}>
+            <span>{ing.name}</span><span style={{color: ch ? 'var(--accent)' : 'var(--text-muted)',fontVariantNumeric:'tabular-nums',flexShrink:0,fontWeight: ch ? 600 : 400}}>{q}</span>
+          </div>); })}
+        {f !== 1 && <p style={{...S.itemMeta,margin:'6px 0 0'}}>Amounts in the method aren't changed.</p>}
+      </div>)}
+      {recipe.method?.length>0 && (<div>
         <div style={S.sectionTitle}>Method</div>
         {recipe.method.map((step,i) => (
           <div key={i} style={{display:'flex',gap:10,padding:'8px 0',borderBottom:'1px solid var(--border)',fontSize:'.88rem',lineHeight:1.5}}>
@@ -3067,16 +3266,18 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared}) {
             <span>{step}</span>
           </div>
         ))}
-      </>)}
+      </div>)}
+      </div>
       <div style={{...S.field,marginTop:18,marginBottom:0}}>
         <label style={S.label}>Notes for next time</label>
         <textarea style={{minHeight:56}} defaultValue={recipe.notes||''} key={recipe.id+':'+(recipe.notes||'')} placeholder="e.g. Less chilli, double the sauce"
           onBlur={e=>{ const v=e.target.value.trim(); if(v!==(recipe.notes||'')) setRecipeField(recipe.id,'notes',v); }} />
       </div>
       <div style={{display:'flex',gap:8,marginTop:18,flexWrap:'wrap'}}>
-        <Btn secondary sm onClick={()=>addToList(recipe)}>{Icon.cart} Add to list</Btn>
+        <Btn secondary sm onClick={()=>addToList(recipe, f)}>{Icon.cart} Add to list{f !== 1 ? ` (for ${shown})` : ''}</Btn>
         {recipe.source && <a href={recipe.source} target="_blank" rel="noopener noreferrer" style={{...S.btn,...S.btnSecondary,...S.btnSm,textDecoration:'none'}}>Original {Icon.external}</a>}
         <Btn secondary sm onClick={()=>openEdit(recipe)}>Edit</Btn>
+        <Btn secondary sm onClick={()=>openDuplicate(recipe)}>{Icon.copySm} Duplicate</Btn>
         <Btn danger sm onClick={()=>deleteRecipe(recipe.id)}>Delete</Btn>
       </div>
     </div>);
@@ -3149,7 +3350,7 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared}) {
     <Overlay open={view==='add'||view==='edit'} onClose={cancelForm} title={view==='edit'?'Edit recipe':'Add recipe'}>
       {form && RecipeForm()}
     </Overlay>
-    <Overlay open={!!viewRecipe} onClose={()=>setView(null)} title={viewRecipe?.name||''}>
+    <Overlay open={!!viewRecipe} onClose={()=>setView(null)} title={viewRecipe?.name||''} wide={isDesktop ? 'xl' : false}>
       {viewRecipe && RecipeDetail({recipe:viewRecipe})}
     </Overlay>
   </div>);
@@ -3729,6 +3930,13 @@ function ShoppingTab({data, update, isDesktop}) {
   }
   function pick(c) { addNamed(c.name, newQty.trim(), c.category); setNewName(''); setNewQty(''); }
 
+  const [swiped, setSwiped] = useState(() => { try { return !!localStorage.getItem('kitchen_swiped'); } catch(e) { return false; } });
+  const noteSwipe = () => { if (swiped) return; setSwiped(true); try { localStorage.setItem('kitchen_swiped', '1'); } catch(e) {} };
+  // Swiping an item away: remove it, with Undo
+  function removeItem(item) {
+    update('shopping', list => list.filter(i => i.id !== item.id));
+    setFlash({ msg: `Removed ${item.name}`, undo: () => update('shopping', list => list.some(i => i.id === item.id) ? list : [...list, item]) });
+  }
   function toggleCheck(item) {
     const date = localDate(), key = ingKey(item.name);
     if (!item.checked) {
@@ -3869,7 +4077,7 @@ function ShoppingTab({data, update, isDesktop}) {
               <div style={{...S.itemMeta,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>For {it.from.join(', ')}</div>
             </div>
             <button aria-label={`Add ${it.name}`} style={{...roundBtn,background:'var(--accent-bg)',color:'var(--accent)'}} onClick={() => addFromPlan([it])}>{Icon.plus}</button>
-            <button aria-label={`Not needed: ${it.name}`} title="Not needed this week" style={{...roundBtn,background:'none',color:'var(--text-muted)'}} onClick={() => hidePlanItem(it)}>{Icon.xSm}</button>
+            <button className="hit" aria-label={`Not needed: ${it.name}`} title="Not needed this week" style={{...roundBtn,background:'none',color:'var(--text-muted)'}} onClick={() => hidePlanItem(it)}>{Icon.xSm}</button>
           </div>
         ))}
         {planItems.length > 5 && <button style={{...S.btnGhost,padding:'6px 0',display:'block'}} onClick={() => setMorePlan(!morePlan)}>{morePlan ? 'Show fewer' : `Show ${planItems.length - 5} more`}</button>}
@@ -3903,8 +4111,8 @@ function ShoppingTab({data, update, isDesktop}) {
               <div style={S.itemName}>{s.name}</div>
               <div style={S.itemMeta}>{s.flag ? <span style={{color:'var(--warning)'}}>{s.flag === 'low' ? 'Running low' : 'Used up'}</span> : everyText(s.avgDays)} · last bought {relDate(s.last).toLowerCase()}</div>
             </div>
-            <button aria-label={`Add ${s.name}`} style={{...roundBtn,background:'var(--accent-bg)',color:'var(--accent)'}} onClick={() => addSuggestions([s])}>{Icon.plus}</button>
-            <button aria-label={`Not this time: ${s.name}`} title="Not this time" style={{...roundBtn,background:'none',color:'var(--text-muted)'}} onClick={() => hide(s)}>{Icon.xSm}</button>
+            <button className="hit" aria-label={`Add ${s.name}`} style={{...roundBtn,background:'var(--accent-bg)',color:'var(--accent)'}} onClick={() => addSuggestions([s])}>{Icon.plus}</button>
+            <button className="hit" aria-label={`Not this time: ${s.name}`} title="Not this time" style={{...roundBtn,background:'none',color:'var(--text-muted)'}} onClick={() => hide(s)}>{Icon.xSm}</button>
           </div>
         ))}
         {suggestions.length > 4 && <button style={{...S.btnGhost,padding:'6px 0'}} onClick={() => setMoreSugg(!moreSugg)}>{moreSugg ? 'Show fewer' : `Show ${suggestions.length - 4} more`}</button>}
@@ -3921,30 +4129,31 @@ function ShoppingTab({data, update, isDesktop}) {
           <div key={cat} style={{marginBottom:isDesktop?0:16}}>
             <div style={groupHead}><CatDot cat={cat} /> {cat}</div>
             {grouped.groups[cat].map(item => (
-              <div key={item.id} style={S.checkRow}>
-                <button style={S.checkbox} aria-label={`Got ${item.name}`} onClick={()=>toggleCheck(item)} />
+              <SwipeRow key={item.id} style={S.checkRow} onRight={() => { noteSwipe(); toggleCheck(item); }} onLeft={() => { noteSwipe(); removeItem(item); }} rightLabel="Got it" leftLabel="Remove">
+                <button className="hit" style={S.checkbox} aria-label={`Got ${item.name}`} onClick={()=>toggleCheck(item)} />
                 <button style={rowTextBtn} aria-label={`Edit ${item.name}`} onClick={() => setEditId(item.id)}>
                   <div style={S.itemName}>{item.name}</div>
                   {item.fromRecipe && <div style={S.itemMeta}>For {item.fromRecipe}</div>}
                 </button>
                 <span style={{color:'var(--text-muted)',fontSize:'.82rem',fontVariantNumeric:'tabular-nums',flexShrink:0}}>{item.qty}</span>
-              </div>
+              </SwipeRow>
             ))}
           </div>
         ))}
       </div>
 
+      {!isDesktop && !swiped && <p style={{...helpText,textAlign:'center',margin:'-4px 0 14px'}}>Tip: swipe an item right to tick it off, or left to remove it.</p>}
       {grouped.checked.length>0 && (
         <div style={{marginBottom:16,marginTop:isDesktop?16:0}}>
           <div style={{...groupHead,opacity:.6}}>Got</div>
           {grouped.checked.map(item => (
-            <div key={item.id} style={S.checkRow}>
-              <button style={{...S.checkbox,...S.checkboxOn}} aria-label={`Not got ${item.name}`} onClick={()=>toggleCheck(item)}>{Icon.check}</button>
+            <SwipeRow key={item.id} style={S.checkRow} onRight={() => { noteSwipe(); toggleCheck(item); }} onLeft={() => { noteSwipe(); removeItem(item); }} rightLabel="Not got" leftLabel="Remove">
+              <button className="hit" style={{...S.checkbox,...S.checkboxOn}} aria-label={`Not got ${item.name}`} onClick={()=>toggleCheck(item)}>{Icon.check}</button>
               <div style={{flex:1,minWidth:0}}>
                 <div style={{...S.itemName,textDecoration:'line-through',color:'var(--text-muted)'}}>{item.name}</div>
               </div>
               <span style={{color:'var(--text-muted)',fontSize:'.82rem',flexShrink:0}}>{item.qty}</span>
-            </div>
+            </SwipeRow>
           ))}
         </div>
       )}
@@ -4098,9 +4307,10 @@ function TimerPill({ T, recipes, onOpen, isDesktop }) {
 }
 
 // ======================== COOKING MODE ========================
-function CookingMode({ recipe, T, step, setStep, onClose, onFinish }) {
+function CookingMode({ recipe, T, step, setStep, onClose, onFinish, servings, setServings }) {
   const steps = recipe.method || [];
-  const ings = recipe.ingredients || [];
+  const base = servingsOf(recipe), shown = servings || base, f = base && shown ? shown / base : 1;
+  const ings = (recipe.ingredients || []).map(g => f !== 1 ? { ...g, qty: scaleQty(g.qty, f) } : g);
   const last = steps.length + 1; // 0 = get ready, 1..n = steps, n+1 = finish
   const [got, setGot] = useState({});
   const [showIngs, setShowIngs] = useState(false);
@@ -4174,13 +4384,17 @@ function CookingMode({ recipe, T, step, setStep, onClose, onFinish }) {
       <div style={{ fontSize:'.78rem', fontWeight:700, textTransform:'uppercase', letterSpacing:'.06em', color:'var(--text-muted)', marginBottom:8 }}>Get ready</div>
       <h2 style={{ fontSize:'1.6rem', marginBottom:8 }}>{recipe.name}</h2>
       <div style={{ display:'flex', gap:16, flexWrap:'wrap', color:'var(--text-muted)', fontSize:'.9rem', marginBottom:16 }}>
-        {recipe.servings && <span>{recipe.servings} servings</span>}{recipe.prepTime && <span>{recipe.prepTime} prep</span>}{recipe.cookTime && <span>{recipe.cookTime} cook</span>}
+        {recipe.servings && !base && <span>{recipe.servings} servings</span>}{recipe.prepTime && <span>{recipe.prepTime} prep</span>}{recipe.cookTime && <span>{recipe.cookTime} cook</span>}
       </div>
       {recipe.notes && <div style={{ background:'var(--warning-bg)', color:'var(--text)', borderRadius:12, padding:'12px 14px', marginBottom:16, fontSize:'.95rem', lineHeight:1.5 }}>
         <div style={{display:'flex',alignItems:'center',gap:6,fontWeight:700,marginBottom:4,color:'var(--warning)'}}>{Icon.pencil} Notes from last time</div>{recipe.notes}</div>}
       {ings.length > 0 && <>
-        <div style={{ ...sectionHead, marginTop:0 }}>Ingredients</div>
-        <div style={{ fontSize:'.85rem', color:'var(--text-muted)', marginBottom:6 }}>Tick things off as you get them out</div>
+        <div style={{ ...sectionHead, marginTop:0, display:'flex', alignItems:'center', justifyContent:'space-between', gap:10, flexWrap:'wrap' }}>
+          <span>Ingredients</span>
+          {base && <span style={{ display:'inline-flex', alignItems:'center', gap:8, textTransform:'none', letterSpacing:0, fontWeight:500, fontSize:'.85rem' }}>
+            Serves <Stepper label="Servings" value={shown} onChange={n => setServings(n === base ? null : n)} /></span>}
+        </div>
+        <div style={{ fontSize:'.85rem', color:'var(--text-muted)', marginBottom:6 }}>Tick things off as you get them out{f !== 1 ? '. Amounts are for ' + shown + '; the method isn\'t changed.' : ''}</div>
         {ings.map((ing, i) => (
           <div key={i} style={{ ...S.checkRow, cursor:'pointer', padding:'12px 0' }} onClick={() => setGot(g => ({ ...g, [i]: !g[i] }))}>
             <span style={{ ...S.checkbox, ...(got[i] && S.checkboxOn) }}>{got[i] && Icon.check}</span>
@@ -4223,10 +4437,10 @@ function CookingMode({ recipe, T, step, setStep, onClose, onFinish }) {
   })();
 
   return (
-    <div style={{ position:'fixed', inset:0, zIndex:150, background:'var(--bg)', display:'flex', flexDirection:'column',
+    <div data-cooking="" style={{ position:'fixed', inset:0, zIndex:150, background:'var(--bg)', display:'flex', flexDirection:'column',
       paddingTop:'env(safe-area-inset-top,0px)', paddingBottom:'env(safe-area-inset-bottom,0px)' }}>
       <div style={{ maxWidth:720, width:'100%', margin:'0 auto', padding:'10px 16px 0', display:'flex', alignItems:'center', gap:10 }}>
-        <button style={S.overlayClose} onClick={onClose} aria-label="Exit cooking mode">{Icon.x}</button>
+        <button className="hit" style={S.overlayClose} onClick={onClose} aria-label="Exit cooking mode">{Icon.x}</button>
         <div style={{ flex:1, minWidth:0, fontFamily:'Lora,Georgia,serif', fontWeight:600, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{recipe.name}</div>
         {step > 0 && step < last && <Btn secondary sm onClick={() => setShowIngs(true)}>Whole recipe</Btn>}
       </div>
@@ -4250,7 +4464,7 @@ function CookingMode({ recipe, T, step, setStep, onClose, onFinish }) {
       </div>
       {showIngs && <div style={{ ...S.overlayBackdrop, zIndex:160 }} onClick={e => { if (e.target === e.currentTarget) setShowIngs(false); }}>
         <div className="overlay-panel" style={S.overlayPanel}>
-          <div style={S.overlayHead}><h2 style={{ fontSize:'1.15rem' }}>{recipe.name}</h2><button style={S.overlayClose} aria-label="Close" onClick={() => setShowIngs(false)}>{Icon.x}</button></div>
+          <div style={S.overlayHead}><h2 style={{ fontSize:'1.15rem' }}>{recipe.name}</h2><button className="hit" style={S.overlayClose} aria-label="Close" onClick={() => setShowIngs(false)}>{Icon.x}</button></div>
           {ings.length > 0 && <>
             <div style={{ ...sectionHead, marginTop:0 }}>Ingredients</div>
             {ings.map((ing, i) => (<div key={i} style={{ display:'flex', justifyContent:'space-between', gap:12, padding:'10px 0', borderBottom:'1px solid var(--border)', fontSize:'1rem' }}>
@@ -4364,6 +4578,20 @@ function SidebarGlance({ data, setTab }) {
 function MainApp({session, tab, setTab, kitchen, joinCode, clearJoin}) {
   const {data, update, sync, syncNow, settingsOk} = useKitchenData(kitchen.home.id, session.user.id);
   const [showSettings, setShowSettings] = useState(!!joinCode);
+  const [showKeys, setShowKeys] = useState(false);
+  const [nav, setNav] = useState(null); // a shortcut for the Recipes tab to act on
+  useEffect(() => {
+    const onKey = e => {
+      if (!shortcutOk(e)) return;
+      const k = e.key;
+      if (k === '/') { e.preventDefault(); setTab('recipes'); setNav({ type:'search', at: Date.now() }); }
+      else if (k === 'n' || k === 'N') { e.preventDefault(); setTab('recipes'); setNav({ type:'new', at: Date.now() }); }
+      else if (['1', '2', '3', '4'].includes(k)) setTab(['plan', 'recipes', 'pantry', 'list'][+k - 1]);
+      else if (k === '?') setShowKeys(true);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   const [flash, setFlash] = useFlash();
   useEffect(() => { if (joinCode) clearJoin(); }, []); // the code is used once, when Settings first opens
   // Just joined a kitchen: say so, and bring the recipes they chose to bring once it has loaded
@@ -4406,7 +4634,9 @@ function MainApp({session, tab, setTab, kitchen, joinCode, clearJoin}) {
   const [cooking, setCooking] = useState(() => { try { return JSON.parse(localStorage.getItem('kitchen_cooking')); } catch(e) { return null; } });
   useEffect(() => { try { cooking ? localStorage.setItem('kitchen_cooking', JSON.stringify(cooking)) : localStorage.removeItem('kitchen_cooking'); } catch(e) {} }, [cooking]);
   const cookRecipe = cooking?.open && data.recipes.find(r => r.id === cooking.recipeId);
-  function startCooking(id) { setCooking(c => c?.recipeId === id ? { ...c, open: true } : { recipeId: id, step: 0, open: true }); }
+  function startCooking(id, servings) {
+    setCooking(c => c?.recipeId === id ? { ...c, open: true, ...(servings !== undefined && { servings: servings || null }) } : { recipeId: id, step: 0, open: true, servings: servings || null });
+  }
   function finishCooking({ rating, notes }) {
     const today = localDate();
     update('recipes', rs => rs.map(r => r.id !== cooking.recipeId ? r : { ...r, rating: rating || 0, notes, lastCooked: today, cookLog: [...(r.cookLog || []), today] }));
@@ -4430,6 +4660,7 @@ function MainApp({session, tab, setTab, kitchen, joinCode, clearJoin}) {
           <div style={{flex:1,minHeight:0,overflowY:'auto'}}><SidebarGlance data={data} setTab={setTab} /></div>
           <div style={{marginTop:'auto',padding:'10px 10px',borderTop:'1px solid var(--border)'}}>
             <button style={{...S.btnGhost,display:'flex',alignItems:'center',gap:10,width:'100%',padding:'8px 10px'}} onClick={()=>setShowSettings(true)}>{Icon.settings} Settings</button>
+            <button style={{...S.btnGhost,width:'100%',padding:'2px 10px 6px',fontSize:'.72rem',textAlign:'left'}} onClick={()=>setShowKeys(true)}>Press <kbd style={kbd}>?</kbd> for keyboard shortcuts</button>
           </div>
         </div>
       )}
@@ -4442,7 +4673,7 @@ function MainApp({session, tab, setTab, kitchen, joinCode, clearJoin}) {
         }}>
           <div style={{maxWidth:'var(--content-max)',margin:isDesktop?'0 auto':undefined,width:'100%'}}>
             {tab==='plan' && <PlanTab data={data} update={update} isDesktop={isDesktop} cook={startCooking} />}
-            {tab==='recipes' && <RecipesTab data={data} update={update} isDesktop={isDesktop} cook={startCooking} sharedUrl={sharedUrl} clearShared={()=>setSharedUrl(null)} />}
+            {tab==='recipes' && <RecipesTab data={data} update={update} isDesktop={isDesktop} cook={startCooking} sharedUrl={sharedUrl} clearShared={()=>setSharedUrl(null)} nav={nav} clearNav={()=>setNav(null)} />}
             {tab==='pantry' && <PantryTab data={data} update={update} isDesktop={isDesktop} />}
             {tab==='list' && <ShoppingTab data={data} update={update} isDesktop={isDesktop} />}
           </div>
@@ -4453,8 +4684,21 @@ function MainApp({session, tab, setTab, kitchen, joinCode, clearJoin}) {
       </div>
       <SettingsSheet open={showSettings} onClose={()=>{ setShowSettings(false); clearJoin(); }} session={session} sync={sync} syncNow={syncNow} data={data} update={update} settingsOk={settingsOk} kitchen={kitchen} joinCode={joinCode} />
       {!showSettings && <Toast flash={flash} onDone={() => setFlash(null)} />}
+      <Overlay open={showKeys} onClose={() => setShowKeys(false)} title="Keyboard shortcuts">
+        {[['Anywhere', [['1 – 4', 'Plan, Recipes, Pantry, List'], ['/', 'Search recipes'], ['N', 'New recipe'], ['Esc', 'Close a panel'], ['?', 'This list']]],
+          ['Meal plan', [['← →', 'Previous / next week'], ['T', 'This week'], ['Drag a meal', 'Move it to another day (swaps if taken)']]],
+          ['Adding a recipe', [['Enter', 'Next ingredient or step'], ['Backspace', 'Remove an empty row'], ['Alt + ↑ ↓', 'Move a row up or down'], ['Ctrl / ⌘ + Enter', 'Save']]],
+          ['Cooking', [['← →', 'Previous / next step'], ['Esc', 'Leave cooking mode']]]].map(([head, rows]) => (
+          <div key={head} style={{marginBottom:14}}>
+            <div style={{...S.sectionTitle,marginTop:0}}>{head}</div>
+            {rows.map(([k, what]) => <div key={k} style={{display:'flex',justifyContent:'space-between',gap:12,padding:'7px 0',borderBottom:'1px solid var(--border)',fontSize:'.88rem'}}>
+              <span>{what}</span><span style={{flexShrink:0}}>{k.split(' ').map((p, i) => /^[+/–]$|^or$/.test(p) || p.length > 9 ? <span key={i} style={{margin:'0 3px',color:'var(--text-muted)'}}>{p}</span> : <kbd key={i} style={kbd}>{p}</kbd>)}</span>
+            </div>)}
+          </div>))}
+      </Overlay>
       {cookRecipe
         ? <CookingMode key={cookRecipe.id} recipe={cookRecipe} T={T} step={cooking.step || 0}
+            servings={cooking.servings || null} setServings={n => setCooking(c => ({ ...c, servings: n }))}
             setStep={fn => setCooking(c => ({ ...c, step: typeof fn === 'function' ? fn(c.step || 0) : fn }))}
             onClose={() => setCooking(c => ({ ...c, open: false }))} onFinish={finishCooking} />
         : <TimerPill T={T} recipes={data.recipes} onOpen={startCooking} isDesktop={isDesktop} />}
