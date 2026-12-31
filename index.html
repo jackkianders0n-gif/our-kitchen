@@ -80,7 +80,7 @@ const {useState,useEffect,useCallback,useMemo,useRef,createContext,useContext} =
 // ======================== CONFIG ========================
 const SUPABASE_URL = 'https://wvedhcuebfdfkhfvphlb.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_bkeGnvruQEz3MsVDZiJ03g_bhXXDjgC';
-const APP_VERSION = '1.18.1';
+const APP_VERSION = '1.19.0';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, storageKey: 'kitchen-auth' }
 });
@@ -302,6 +302,8 @@ const Icon = {
 };
 const svgI = (children, size = 18) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{flexShrink:0}}>{children}</svg>;
 Object.assign(Icon, {
+  bookSm: svgI(<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/>, 15),
+  download: svgI(<><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></>, 16),
   grip: svgI(<><circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/></>),
   move: svgI(<><path d="M5 9l-3 3 3 3"/><path d="M19 9l3 3-3 3"/><path d="M2 12h20"/></>),
   minus: svgI(<path d="M5 12h14"/>, 16),
@@ -926,6 +928,77 @@ function ShopDaysSetting({ settings, update }) {
   </div>);
 }
 
+// ---- Backups: a file you can keep, plus a copy on this device each week
+const backupOf = (data, label) => ({ app:'our-kitchen', version: APP_VERSION, savedAt: new Date().toISOString(), ...(label && { label }),
+  data: Object.fromEntries(DATA_KEYS.map(k => [k, data?.[k] ?? DEFAULTS[k]])) });
+function readCopies() { try { return JSON.parse(lsGet('backups')) || []; } catch(e) { return []; } }
+// Keep the newest weekly copies, plus one "before restoring"; drop the oldest if the phone is short of space
+function saveCopy(copy) {
+  let list = [copy, ...readCopies()];
+  const auto = list.filter(c => !c.label).slice(0, 2), extra = list.filter(c => c.label).slice(0, 1);
+  list = [...auto, ...extra].sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+  while (list.length) { try { localStorage.setItem(LS_PREFIX + 'backups', JSON.stringify(list)); return true; } catch(e) { list = list.slice(0, -1); } }
+  return false;
+}
+function useAutoBackup(data) {
+  useEffect(() => {
+    const t = setTimeout(() => {
+      if (!(data.recipes || []).length && !Object.keys(data.mealplans || {}).length) return;
+      const last = readCopies().find(c => !c.label);
+      if (last && Date.now() - new Date(last.savedAt).getTime() < 7 * 86400000) return;
+      saveCopy(backupOf(data));
+    }, 8000); // after the first sync has settled
+    return () => clearTimeout(t);
+  }, [data]);
+}
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const backupSummary = b => { const d = b.data || {}; return `${plural((d.recipes || []).length, 'recipe')} · ${plural(Object.keys(d.mealplans || {}).length, 'week')} planned · ${(d.inventory || []).length} in the pantry`; };
+function BackupSettings({ data, update }) {
+  const { isDesktop } = useContext(AppCtx);
+  const [copies, setCopies] = useState(readCopies);
+  const [msg, setMsg] = useState(null);
+  async function download() {
+    const b = backupOf(data), name = `our-kitchen-backup-${localDate()}.json`;
+    const file = new File([JSON.stringify(b, null, 1)], name, { type:'application/json' });
+    try { if (!isDesktop && navigator.canShare?.({ files:[file] })) { await navigator.share({ files:[file], title:'Our Kitchen backup' }); return; } } catch(e) { if (e.name === 'AbortError') return; }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+  function restore(b) {
+    const d = b?.data;
+    if (!d || !Array.isArray(d.recipes) || !Array.isArray(d.shopping) || typeof d.mealplans !== 'object') { setMsg("That doesn't look like an Our Kitchen backup."); return; }
+    const when = new Date(b.savedAt).toLocaleString('en-GB', { day:'numeric', month:'short', hour:'2-digit', minute:'2-digit' });
+    if (!confirm(`Replace everything in your kitchen with the copy from ${when}?\n${backupSummary(b)}\n\nThis changes it for everyone in your kitchen. A copy of how things are now is kept on this device first.`)) return;
+    saveCopy(backupOf(data, 'Before restoring'));
+    DATA_KEYS.forEach(k => {
+      if (d[k] === undefined) return;
+      // keep this kitchen's Siri key and time zone, which a copy may not match
+      update(k, k === 'settings' ? cur => ({ ...(d.settings || {}), ...(cur?.shortcutKey && { shortcutKey: cur.shortcutKey }), ...(cur?.tz && { tz: cur.tz }) }) : d[k]);
+    });
+    setCopies(readCopies()); setMsg(`Restored the copy from ${when}.`);
+  }
+  function pickFile(e) {
+    const f = e.target.files?.[0]; e.target.value = '';
+    if (!f) return;
+    f.text().then(t => { let b; try { b = JSON.parse(t); } catch(err) { setMsg("That file couldn't be read."); return; } restore(b); });
+  }
+  return (<div>
+    <p style={{...helpText,margin:'0 0 10px'}}>Everything is saved online, but a backup lets you get back to how things were if something goes wrong.</p>
+    <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+      <Btn secondary sm onClick={download}>{Icon.download} Download a backup</Btn>
+      <label style={{...S.btn,...S.btnSecondary,...S.btnSm}}><input type="file" accept=".json,application/json" onChange={pickFile} style={{display:'none'}} />Restore from a file</label>
+    </div>
+    {msg && <p role="status" style={{...S.itemMeta,margin:'8px 0 0',color:'var(--accent)'}}>{msg}</p>}
+    {copies.length > 0 && <div style={{marginTop:12}}>
+      <div style={{...S.itemMeta,marginBottom:2}}>Copies kept on this device:</div>
+      {copies.map(c => (<div key={c.savedAt} style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:10,padding:'8px 0',borderBottom:'1px solid var(--border)'}}>
+        <div style={{minWidth:0}}><div style={{fontSize:'.88rem',fontWeight:600}}>{c.label || 'Weekly copy'} · {new Date(c.savedAt).toLocaleDateString('en-GB', { weekday:'short', day:'numeric', month:'short' })}</div>
+          <div style={S.itemMeta}>{backupSummary(c)}</div></div>
+        <Btn secondary sm onClick={() => restore(c)}>Restore</Btn>
+      </div>))}
+    </div>}
+  </div>);
+}
 function SettingsSheet({ open, onClose, session, sync, syncNow, data, update, settingsOk, kitchen, joinCode }) {
   const [theme, setTheme] = useState(() => { try { return localStorage.getItem('kitchen_theme') || 'auto'; } catch(e) { return 'auto'; } });
   function pickTheme(t) { setTheme(t); try { t === 'auto' ? localStorage.removeItem('kitchen_theme') : localStorage.setItem('kitchen_theme', t); } catch(e) {} applyTheme(t); }
@@ -955,6 +1028,8 @@ function SettingsSheet({ open, onClose, session, sync, syncNow, data, update, se
       <SiriSettings settings={data?.settings} update={update} settingsOk={settingsOk} />
       <div style={{...S.sectionTitle,marginTop:22}}>Import recipes</div>
       <RecipeKeeperImport recipes={data?.recipes || []} update={update} />
+      <div style={{...S.sectionTitle,marginTop:22}}>Backup</div>
+      <BackupSettings data={data} update={update} />
       <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginTop:18}}>
         <Btn danger sm onClick={async () => { await syncNow(); if (lsGet('dirty') === 'true' && !confirm("Some changes haven't synced yet and will be lost. Log out anyway?")) return; signOutAndForget(); }}>{Icon.logout} Log out</Btn>
         <span style={{fontSize:'.75rem',color:'var(--text-muted)'}}>Our Kitchen v{APP_VERSION}</span>
@@ -1072,7 +1147,7 @@ function loadLocal() {
 function saveLocal(d) { DATA_KEYS.forEach(k => lsSet(k, JSON.stringify(d[k]))); }
 // The copy on this phone belongs to one kitchen. Switching kitchen (joining, leaving, or a
 // different login) starts from a clean copy so the two never mix.
-const CACHE_KEYS = [...DATA_KEYS, 'base', 'version', 'dirty', 'plan_hidden', 'shop_hidden', 'cooking'];
+const CACHE_KEYS = [...DATA_KEYS, 'base', 'version', 'dirty', 'plan_hidden', 'shop_hidden', 'cooking', 'backups'];
 function claimCache(kitchenId, uid) {
   const owner = lsGet('owner') || uid; // copies from before sharing belong to whoever is signed in
   if (owner !== kitchenId) CACHE_KEYS.forEach(k => lsSet(k, null));
@@ -1205,6 +1280,7 @@ function useKitchenData(userId, sessionUserId) {
 
 // ======================== SHARED COMPONENTS ========================
 const overlayStack = [];
+const PANTRY_FILTER = 'From the pantry';
 const kbd = { display:'inline-block', minWidth:20, padding:'1px 6px', margin:'0 1px', border:'1px solid var(--border)', borderBottomWidth:2, borderRadius:6, fontFamily:'inherit', fontSize:'.78em', fontWeight:600, textAlign:'center', background:'var(--surface)', color:'var(--text)' };
 // Single-key shortcuts only when not typing, with no panel or cooking mode open
 const isTyping = t => !!t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable);
@@ -1719,6 +1795,11 @@ function weekMeals(plan, recipeMap) {
       }
       out.push({ key: `${day}-${meal}${i ? '-' + i : ''}`, recipe: recipeMap[id], label: `${day} ${meal.toLowerCase()}`, di, factor: factor(`${day}-${meal}`, recipeMap[id]) });
     });
+    // a meal typed in on the plan (no recipe) can still list what it needs
+    cellItems(cells[`${day}-${meal}`]).forEach((it, i) => {
+      if (it && typeof it === 'object' && it.note && it.ings?.length)
+        out.push({ key: `${day}-${meal}-n${i}`, recipe: { name: it.note, ingredients: it.ings }, label: `${day} ${meal.toLowerCase()}`, di });
+    });
   }));
   // Snacks for the week: a recipe's ingredients, or the snack itself (e.g. "Crisps") as something to buy
   (plan?.snacks || []).forEach(s => {
@@ -1761,7 +1842,7 @@ function ShopFromPlan({ plan, weekKey, recipeMap, inventory, shopping, settings,
     });
     onAdd(chosen.map(r => ({
       id: genId(), name: r.name, qty: r.qty, category: pantry.get(r.key)?.category || guessCategory(r.name),
-      checked: false, fromRecipe: r.from.join(', '), addedAt: new Date().toISOString() })), skip, [...picked]);
+      checked: false, fromRecipe: r.from.join(', '), planWeek: weekKey, addedAt: new Date().toISOString() })), skip, [...picked]);
   }
   const sectionHead = { fontSize:'.72rem', fontWeight:700, textTransform:'uppercase', letterSpacing:'.06em', color:'var(--text-muted)', margin:'4px 0 6px' };
   if (!meals.length) return <p style={{color:'var(--text-muted)'}}>No recipes or snacks planned this week yet.</p>;
@@ -1844,6 +1925,7 @@ function PlanTab({data, update, isDesktop, cook}) {
   const [moveTo, setMoveTo] = useState(0);    // 0: this week, 1: the week after
   const [dragFrom, setDragFrom] = useState(null), [dragOver, setDragOver] = useState(null);
   const [toast, setToast] = useFlash();
+  const [noteEd, setNoteEd] = useState(null); // ingredients being typed for a meal without a recipe: {key, idx, ings}
 
   const weekStart = useMemo(() => addWeeks(getWeekStart(), weekOffset), [weekOffset]);
   const weekKey = fmtDate(weekStart);
@@ -1858,10 +1940,50 @@ function PlanTab({data, update, isDesktop, cook}) {
 
   // Change this week's cells from the latest data (not this render's copy), so edits
   // arriving from the other phone at the same moment aren't overwritten.
+  // Returns list items that only meals taken off the plan needed (see listFollow)
   function setWeek(fn) {
-    update('mealplans', mp => { const p = mp[weekKey] || {}; return { ...mp, [weekKey]: { ...fn(p), updatedAt: new Date().toISOString() } }; });
+    let before, after;
+    update('mealplans', mp => { before = mp[weekKey]; after = { ...fn(before || {}), updatedAt: new Date().toISOString() }; return { ...mp, [weekKey]: after }; });
+    return listFollow(before, after, weekKey);
+  }
+  // Keep the shopping list in step with the plan. Amounts on the list follow changes (more
+  // people, another meal using the same thing) unless you've edited them; items that only a
+  // removed meal needed are returned, so we can offer to take them off.
+  function listFollow(before, after, wk) {
+    const oldN = combineIngredients(weekMeals(before, recipeMap));
+    if (!oldN.length) return [];
+    const newN = new Map(combineIngredients(weekMeals(after, recipeMap)).map(i => [i.key, i]));
+    const gone = [], upd = {};
+    oldN.forEach(o => {
+      const n = newN.get(o.key);
+      if (n && n.qty === o.qty && n.from.join() === o.from.join()) return;
+      data.shopping.forEach(i => {
+        if (isHist(i) || i.checked || !i.fromRecipe || ingKey(i.name) !== o.key || (i.planWeek && i.planWeek !== wk)) return;
+        if (!i.fromRecipe.split(', ').every(f => o.from.includes(f))) return;
+        if (!n) gone.push(i);
+        else if ((i.qty || '') === (o.qty || '')) upd[i.id] = { qty: n.qty || '', fromRecipe: n.from.join(', ') };
+      });
+    });
+    if (Object.keys(upd).length) update('shopping', l => l.map(i => upd[i.id] ? { ...i, ...upd[i.id] } : i));
+    return gone;
+  }
+  const dropFromList = items => {
+    const ids = new Set(items.map(i => i.id));
+    update('shopping', l => l.filter(i => !ids.has(i.id)));
+    return () => update('shopping', l => [...l, ...items.filter(x => !l.some(i => i.id === x.id))]);
+  };
+  // A toast after a meal is cleared or changed: Undo, and offer to tidy the list
+  function planToast(msg, undoFn, gone) {
+    const n = gone.length;
+    const actions = n ? [{ label: `Remove ${n} from list`, fn: () => { const back = dropFromList(gone);
+      setTimeout(() => setToast({ msg: `Took ${n} item${n > 1 ? 's' : ''} off the list`, undo: back }), 0); } }] : [];
+    if (!msg && !n) return;
+    setToast({ msg: msg || `${n} item${n > 1 ? 's' : ''} on your list ${n > 1 ? 'were' : 'was'} for that meal`, undo: undoFn, actions });
   }
   const setCells = fn => setWeek(p => ({ ...p, cells: fn(p.cells || {}) }));
+  // Put one slot back as it was (for Undo)
+  const restoreSlot = (key, cell, sv) => setWeek(p => { const c = { ...(p.cells || {}) }, s2 = { ...(p.servings || {}) };
+    if (cell === undefined) delete c[key]; else c[key] = cell; if (sv === undefined) delete s2[key]; else s2[key] = sv; return { ...p, cells: c, servings: s2 }; });
   // Move a meal to another slot (this week or another), swapping with whatever is there.
   // How many it's feeding goes with it.
   function moveMeal(fromWk, from, toWk, to) {
@@ -1925,12 +2047,18 @@ function PlanTab({data, update, isDesktop, cook}) {
     return mealPrepHistory.filter(h => { if (seen.has(h.recipeId)) return false; seen.add(h.recipeId); return true; }).slice(0, 5);
   }, [mealPrepHistory]);
 
-  function assign(val) {
+  function assign(val, keepOpen) {
     if(!picker) return;
-    const key = `${picker.day}-${picker.meal}`;
-    setWeek(p => { const n = { ...(p.cells || {}) }; if (val) n[key] = val; else delete n[key];
+    setNoteEd(null);
+    const key = `${picker.day}-${picker.meal}`, was = cells[key], wasSv = (plan.servings || {})[key];
+    const gone = setWeek(p => { const n = { ...(p.cells || {}) }; if (val) n[key] = val; else delete n[key];
       const sv = { ...(p.servings || {}) }; if (!val || val === '__OUT__') delete sv[key]; return { ...p, cells: n, servings: sv }; });
+    if (was !== undefined && !deepEq(was, val)) {
+      const name = `${DAY_FULL[DAYS.indexOf(picker.day)]} ${picker.meal.toLowerCase()}`;
+      planToast(val ? (gone.length ? `Changed ${name}` : null) : `Cleared ${name}`, () => restoreSlot(key, was, wasSv), gone);
+    }
     if(cellRecipeId(val)) markPlanned([val]);
+    if (keepOpen) { setSearch(''); setSurprise(null); return; }
     setPicker(null); setSearch(''); setSurprise(null);
   }
 
@@ -1948,18 +2076,70 @@ function PlanTab({data, update, isDesktop, cook}) {
   }
   function removeItem(idx) {
     if (!picker) return;
-    const key = `${picker.day}-${picker.meal}`;
-    setCells(c => { const n = { ...c }; const v = packCell(cellItems(c[key]).filter((_, i) => i !== idx)); if (v === undefined) delete n[key]; else n[key] = v; return n; });
+    const key = `${picker.day}-${picker.meal}`, was = cells[key], wasSv = (plan.servings || {})[key];
+    const label = itemLabel(cellItems(was)[idx], recipeMap) || 'Dish';
+    setNoteEd(null);
+    const gone = setCells(c => { const n = { ...c }; const v = packCell(cellItems(c[key]).filter((_, i) => i !== idx)); if (v === undefined) delete n[key]; else n[key] = v; return n; });
+    planToast(`Removed ${label}`, () => restoreSlot(key, was, wasSv), gone);
   }
 
   function openPicker(day, meal) {
-    setPicker({day, meal}); setSurprise(null);
+    setPicker({day, meal}); setSurprise(null); setNoteEd(null);
     setSearch(cellNote(cells[`${day}-${meal}`]) || '');
   }
 
+  // A meal with no recipe: stays open so you can list its ingredients
   function addNote() {
     const text = search.trim();
-    if (text) assign({note: text});
+    if (!text) return;
+    assign({note: text}, true);
+    setNoteEd({ key: `${picker.day}-${picker.meal}`, idx: 0, ings: [{ name:'', qty:'' }] });
+    focusField('[data-note-ing="0"]');
+  }
+  function addNoteAlongside() {
+    const text = search.trim(), key = `${picker.day}-${picker.meal}`;
+    if (!text) return;
+    const idx = cellItems(cells[key]).filter(x => x !== '__OUT__').length;
+    addItem({ note: text });
+    setNoteEd({ key, idx, ings: [{ name:'', qty:'' }] });
+    focusField('[data-note-ing="0"]');
+  }
+  function openNoteEd(idx) {
+    const key = `${picker.day}-${picker.meal}`, it = cellItems(cells[key])[idx];
+    if (noteEd) commitNote();
+    setNoteEd({ key, idx, ings: (it?.ings?.length ? it.ings : [{ name:'', qty:'' }]).map(i => ({ ...i })) });
+    focusField(`[data-note-ing="${it?.ings?.length || 0 ? it.ings.length - 1 : 0}"]`);
+  }
+  // Save the typed ingredients onto the meal (on leaving a box, adding a row, or Done)
+  function commitNote(ed = noteEd) {
+    if (!ed) return;
+    const clean = ed.ings.filter(i => i.name.trim()).map(i => ({ name: i.name.trim(), qty: (i.qty || '').trim() }));
+    const it = cellItems(cells[ed.key])[ed.idx];
+    if (!it || typeof it !== 'object' || !it.note || deepEq(it.ings || [], clean)) return;
+    const gone = setCells(c => {
+      const items = cellItems(c[ed.key]), cur = items[ed.idx];
+      if (!cur || typeof cur !== 'object' || cur.note !== it.note) return c;
+      const nv = { ...cur }; if (clean.length) nv.ings = clean; else delete nv.ings;
+      return { ...c, [ed.key]: packCell(items.map((x, i) => i === ed.idx ? nv : x)) };
+    });
+    planToast(null, null, gone);
+  }
+  const editNote = fn => setNoteEd(ed => ed && { ...ed, ings: fn(ed.ings) });
+  // Turn a typed-in meal into a recipe; the plan then points at the recipe
+  function noteToRecipe(idx) {
+    const key = `${picker.day}-${picker.meal}`, it = cellItems(cells[key])[idx];
+    if (!it?.note) return;
+    const ings = (noteEd && noteEd.key === key && noteEd.idx === idx ? noteEd.ings : (it.ings || []))
+      .filter(i => i.name.trim()).map(i => ({ name: i.name.trim(), qty: (i.qty || '').trim() }));
+    const existing = recipes.find(r => (r.name || '').trim().toLowerCase() === it.note.trim().toLowerCase());
+    if (existing && !confirm(`You already have a recipe called “${existing.name}”. Save another?`)) return;
+    const rec = { id: genId(), name: it.note.trim(), servings: '', prepTime: '', cookTime: '', tags: [], ingredients: ings, method: [], createdAt: new Date().toISOString() };
+    rec.category = recipeMain(rec);
+    update('recipes', rs => [...rs, rec]);
+    setCells(c => { const items = cellItems(c[key]); return { ...c, [key]: packCell(items.map((x, i) => i === idx && x?.note === it.note ? rec.id : x)) }; });
+    markPlanned([rec.id]);
+    setNoteEd(null);
+    setToast({ msg: `Saved ${rec.name} as a recipe. Add the method any time on the Recipes tab.` });
   }
 
   function openMealPrep() {
@@ -2002,7 +2182,8 @@ function PlanTab({data, update, isDesktop, cook}) {
 
   function clearMealPrep() {
     if (!mealPrep) return;
-    setWeek(p => {
+    const prev = plan;
+    const gone = setWeek(p => {
       const n = {...(p.cells||{})};
       (mealPrep.days||[]).forEach(day => {
         const k = `${day}-Lunch`, items = cellItems(n[k]), rest = items.filter(x => x !== mealPrep.recipeId);
@@ -2011,6 +2192,7 @@ function PlanTab({data, update, isDesktop, cook}) {
       });
       const np = {...p, cells: n}; delete np.mealPrep; return np;
     });
+    planToast('Meal prep cleared', () => setWeek(() => prev), gone);
   }
 
   // ---- Help choosing
@@ -2037,7 +2219,8 @@ function PlanTab({data, update, isDesktop, cook}) {
   }
   function undoFill() {
     if (!undo || undo.weekKey !== weekKey) return;
-    setCells(c => { const n = {...c}; Object.entries(undo.filled).forEach(([k, id]) => { if (n[k] === id) delete n[k]; }); return n; });
+    const gone = setCells(c => { const n = {...c}; Object.entries(undo.filled).forEach(([k, id]) => { if (n[k] === id) delete n[k]; }); return n; });
+    planToast(null, null, gone);
     update('recipes', rs => rs.map(r => { if (!(r.id in undo.prevPlanned)) return r; const n = {...r}; if (undo.prevPlanned[r.id]) n.lastPlanned = undo.prevPlanned[r.id]; else delete n.lastPlanned; return n; }));
     setUndo(null);
   }
@@ -2086,7 +2269,7 @@ function PlanTab({data, update, isDesktop, cook}) {
     </div>);
   }
 
-  const filtered = recipes.filter(r => r.name?.toLowerCase().includes(search.toLowerCase()));
+  const filtered = recipes.filter(r => recipeSearch(r, search)).sort((a, b) => recipeSearch(a, search).rank - recipeSearch(b, search).rank);
   const mealPrepFiltered = recipes.filter(r => r.name?.toLowerCase().includes(mealPrepSearch.toLowerCase()));
   const selectedDayCount = DAYS.filter(d => mealPrepDays[d]).length;
 
@@ -2105,7 +2288,9 @@ function PlanTab({data, update, isDesktop, cook}) {
     setWeek(p => { const cur = p.snacks || []; if (cur.some(x => snackKey(x) === snackKey(item))) return p; return { ...p, snacks: [...cur, { id: genId(), ...item }] }; });
   }
   function removeSnack(key) {
-    setWeek(p => { const next = (p.snacks || []).filter(x => snackKey(x) !== key); const np = { ...p, snacks: next }; if (!next.length) delete np.snacks; return np; });
+    const prev = plan;
+    const gone = setWeek(p => { const next = (p.snacks || []).filter(x => snackKey(x) !== key); const np = { ...p, snacks: next }; if (!next.length) delete np.snacks; return np; });
+    planToast(gone.length ? 'Snack removed' : null, () => setWeek(() => prev), gone);
   }
   const snackName = s => s.recipeId ? (recipeMap[s.recipeId]?.name || 'Deleted recipe') : s.name;
   function SnacksSection() {
@@ -2198,7 +2383,8 @@ function PlanTab({data, update, isDesktop, cook}) {
     const key = `${day}-${meal}`, cur = cellItems(cells[key]).filter(x => x !== '__OUT__');
     if (cur.length && !confirm(`Replace ${cellLabels(cells[key], recipeMap, true).join(' and ')} on ${DAY_FULL[DAYS.indexOf(day)]} ${meal.toLowerCase()}?`)) return;
     const v = ideaValue(i);
-    setCells(c => ({ ...c, [key]: v }));
+    const gone = setCells(c => ({ ...c, [key]: v }));
+    planToast(null, null, gone);
     if (i.recipeId) markPlanned([i.recipeId]);
     setIdeaPlan(null);
   }
@@ -2397,6 +2583,37 @@ function PlanTab({data, update, isDesktop, cook}) {
     </div>);
   }
 
+  // Ingredients for a meal with no recipe: they go on the shopping list like a recipe's
+  function NoteIngredients() {
+    const ed = noteEd, it = cellItems(cells[ed.key])[ed.idx];
+    const addRowAfter = i => { editNote(a => [...a.slice(0, i + 1), { name:'', qty:'' }, ...a.slice(i + 1)]); focusField(`[data-note-ing="${i + 1}"]`); };
+    const onKey = (e, i, field) => {
+      if (e.key === 'Enter') { e.preventDefault(); if (field === 'name' && ed.ings[i].name.trim() && !ed.ings[i].qty) { focusField(`[data-note-qty="${i}"]`); return; }
+        if (ed.ings[i].name.trim()) { if (i === ed.ings.length - 1 || ed.ings[i + 1].name.trim()) addRowAfter(i); else focusField(`[data-note-ing="${i + 1}"]`); } }
+      else if (e.key === 'Backspace' && field === 'name' && !ed.ings[i].name && !ed.ings[i].qty && ed.ings.length > 1) {
+        e.preventDefault(); editNote(a => a.filter((_, j) => j !== i)); focusField(`[data-note-ing="${Math.max(0, i - 1)}"]`); }
+    };
+    const onPaste = (e, i) => { const lines = pastedLines(e); if (!lines) return; e.preventDefault();
+      editNote(a => { const rows = lines.map(splitIngLine); const n = [...a]; const blank = !n[i].name && !n[i].qty; n.splice(blank ? i : i + 1, blank ? 1 : 0, ...rows); return n; }); };
+    return (<div style={{borderTop:'1px solid var(--border)',padding:'10px 0 6px'}} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) commitNote(); }}>
+      <div style={{fontSize:'.78rem',fontWeight:600,color:'var(--text-muted)',marginBottom:6}}>What {it.note} needs</div>
+      {ed.ings.map((g, i) => (
+        <div key={i} style={{display:'flex',gap:6,marginBottom:6,alignItems:'center'}}>
+          <input data-note-ing={i} style={{flex:2,minWidth:0}} placeholder={i ? 'Ingredient' : 'e.g. Chicken thighs'} value={g.name} enterKeyHint="next" aria-label={`Ingredient ${i + 1}`}
+            onChange={e => { const v = e.target.value; editNote(a => a.map((x, j) => j === i ? { ...x, name: v } : x)); }} onKeyDown={e => onKey(e, i, 'name')} onPaste={e => onPaste(e, i)} />
+          <input data-note-qty={i} style={{flex:1,minWidth:0}} placeholder="Qty" value={g.qty} enterKeyHint="next" aria-label={`Amount for ingredient ${i + 1}`}
+            onChange={e => { const v = e.target.value; editNote(a => a.map((x, j) => j === i ? { ...x, qty: v } : x)); }} onKeyDown={e => onKey(e, i, 'qty')} />
+          <button className="hit" aria-label="Remove ingredient" style={{...S.removeBtn,flexShrink:0}} onClick={() => editNote(a => a.length > 1 ? a.filter((_, j) => j !== i) : [{ name:'', qty:'' }])}>{Icon.xSm}</button>
+        </div>))}
+      <button style={{...S.btnGhost,padding:'4px 0',fontSize:'.82rem',color:'var(--accent)',fontWeight:600}} onClick={() => addRowAfter(ed.ings.length - 1)}>+ Add another</button>
+      <p style={{...S.itemMeta,margin:'6px 0 10px'}}>These show up for your shopping list along with the week's other meals. Paste a list to add several at once.</p>
+      <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+        <Btn primary sm onClick={() => { commitNote(); setNoteEd(null); }}>Done</Btn>
+        <Btn secondary sm onClick={() => noteToRecipe(ed.idx)}>{Icon.bookSm} Save as a recipe</Btn>
+      </div>
+    </div>);
+  }
+
   // Choose where to move a meal: any slot this week or the week after
   function MoveContent() {
     const wk = moveTo ? fmtDate(addWeeks(weekStart, 1)) : weekKey;
@@ -2448,10 +2665,18 @@ function PlanTab({data, update, isDesktop, cook}) {
         {items.map((it, idx) => { const rid = itemRecipeId(it), rec = rid && recipeMap[rid]; return (
           <div key={idx} style={{display:'flex',alignItems:'center',gap:10,padding:'6px 0',borderTop:idx?'1px solid var(--border)':'none'}}>
             {rec ? <RecipeThumb recipe={rec} size={36} radius={8} /> : <span style={{width:36,height:36,borderRadius:8,background:'var(--accent-bg)',color:'var(--accent)',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>{cellLeftover(it) ? Icon.repeat : Icon.utensils}</span>}
-            <div style={{flex:1,minWidth:0,...S.itemName}}>{itemLabel(it, recipeMap, true)}</div>
+            <div style={{flex:1,minWidth:0}}>
+              <div style={S.itemName}>{itemLabel(it, recipeMap, true)}</div>
+              {it && typeof it === 'object' && it.note && !(noteEd && noteEd.idx === idx) && <div style={{display:'flex',gap:12,flexWrap:'wrap',marginTop:2}}>
+                <button style={{...S.btnGhost,padding:0,fontSize:'.78rem',color:'var(--accent)',fontWeight:600}} onClick={() => openNoteEd(idx)}>
+                  {it.ings?.length ? `${it.ings.length} ingredient${it.ings.length > 1 ? 's' : ''}` : '+ Add ingredients'}</button>
+                <button style={{...S.btnGhost,padding:0,fontSize:'.78rem',color:'var(--text-muted)'}} onClick={() => noteToRecipe(idx)}>Save as a recipe</button>
+              </div>}
+            </div>
             {rec && <Btn primary sm onClick={()=>{const k=`${picker.day}-${picker.meal}`, sv=+(plan.servings||{})[k];setPicker(null);setSearch('');cook(rec.id, sv && servingsOf(rec) ? sv : null)}}>{Icon.chef} Cook</Btn>}
-            {items.length > 1 && <button aria-label={`Remove ${itemLabel(it, recipeMap, true)}`} onClick={() => removeItem(idx)} style={{...S.removeBtn,flexShrink:0}}>{Icon.xSm}</button>}
+            {items.length > 1 && <button className="hit" aria-label={`Remove ${itemLabel(it, recipeMap, true)}`} onClick={() => removeItem(idx)} style={{...S.removeBtn,flexShrink:0}}>{Icon.xSm}</button>}
           </div>); })}
+        {noteEd && noteEd.key === `${picker.day}-${picker.meal}` && cellItems(current)[noteEd.idx]?.note && NoteIngredients()}
       </div>}
       {filled && mealBase(`${picker.day}-${picker.meal}`) && <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:12,margin:'-4px 0 14px'}}>
         <div><div style={{fontSize:'.88rem',fontWeight:600}}>Feeding</div>
@@ -2475,12 +2700,12 @@ function PlanTab({data, update, isDesktop, cook}) {
           <span style={{width:8,display:'flex',justifyContent:'center',color:'var(--accent)',fontWeight:700}}>+</span>
           <div style={{flex:1,minWidth:0}}>
             <div style={S.itemName}>{filled ? `Swap for “${search.trim()}”` : `Add “${search.trim()}”`}</div>
-            <div style={S.itemMeta}>Without a recipe</div>
+            <div style={S.itemMeta}>Without a recipe. You can list its ingredients next</div>
           </div>
         </div>
       )}
       {search.trim() && !exactMatch && filled && (
-        <div style={{...S.itemRow,cursor:'pointer'}} onClick={() => addItem({ note: search.trim() })}>
+        <div style={{...S.itemRow,cursor:'pointer'}} onClick={addNoteAlongside}>
           <span style={{width:8,display:'flex',justifyContent:'center',color:'var(--accent)',fontWeight:700}}>+</span>
           <div style={{flex:1,minWidth:0}}>
             <div style={S.itemName}>Add “{search.trim()}” alongside</div>
@@ -2955,6 +3180,7 @@ function PhotoPicker({ image, onChange, onBusy }) {
 
 function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared, nav, clearNav}) {
   const {recipes} = data;
+  const inventory = data.inventory || [];
   const meals = useMealHistory(data);
   const lastHad = id => meals.byKey['r:' + id]?.dates[0]?.date || '';
   const [sort, setSort] = useState(() => { try { return localStorage.getItem('kitchen_recipe_sort') || 'name'; } catch(e) { return 'name'; } });
@@ -2962,6 +3188,8 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared, nav,
   const [search, setSearch] = useState('');
   const [view, setView] = useState(null);
   const [serves, setServes] = useState(null); // servings chosen on the recipe page
+  const [recFlash, setRecFlash] = useFlash();
+  const recipesRef = useRef(recipes); recipesRef.current = recipes;
   const [dragRow, setDragRow] = useState(null); // {list, idx} while reordering in the form
   useEffect(() => { setShowHist(false); setServes(null); }, [view]);
   const [form, setForm] = useState(null);
@@ -3002,7 +3230,7 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared, nav,
     if (nav.type === 'search') { setView(null); focusField('input[placeholder="Search recipes"]'); }
   }, [nav]);
   // A photo can be shared by a recipe and its copy: only delete it when nothing uses it
-  const dropPhoto = (url, exceptId) => { if (url && !recipes.some(r => r.id !== exceptId && r.image === url)) removePhoto(url); };
+  const dropPhoto = (url, exceptId) => { if (url && !recipesRef.current.some(r => r.id !== exceptId && r.image === url)) removePhoto(url); };
   function openDuplicate(r) {
     const { id, createdAt, cookLog, lastCooked, lastPlanned, rating, notes, ...rest } = r;
     setForm({ ...rest, name: `${r.name} (copy)`, category: recipeMain(r), tags: r.tags || [],
@@ -3044,11 +3272,14 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared, nav,
     setView(null); setForm(null);
   }
 
+  // Deleting can be undone for a few seconds; the photo is only removed once that's passed
   function deleteRecipe(id) {
-    if(!confirm('Delete this recipe?')) return;
-    dropPhoto(recipes.find(r => r.id === id)?.image, id);
+    const idx = recipes.findIndex(r => r.id === id), rec = recipes[idx];
+    if (!rec) return;
     update('recipes', rs => rs.filter(r => r.id!==id));
     setView(null);
+    setRecFlash({ msg: `Deleted ${rec.name}`, undo: () => update('recipes', rs => rs.some(r => r.id === id) ? rs : [...rs.slice(0, idx), rec, ...rs.slice(idx)]) });
+    if (rec.image) setTimeout(() => { if (!recipesRef.current.some(r => r.id === id)) dropPhoto(rec.image, id); }, 9000);
   }
   function setRecipeField(id, k, v) { update('recipes', rs => rs.map(r => r.id===id ? {...r, [k]:v} : r)); }
 
@@ -3069,9 +3300,12 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared, nav,
     const mains = MAINS.filter(m => m !== 'Other' && recipes.some(r => recipeMain(r) === m));
     const tags = TAGS.filter(t => recipes.some(r => (r.tags||[]).includes(t)));
     const quick = recipes.some(r => { const m = recipeMins(r); return m > 0 && m <= 30; }) ? ['Under 30 min'] : [];
-    return [...quick, ...tags, ...mains];
-  }, [recipes]);
-  const matchesFilter = r => !filter || (filter === 'Under 30 min' ? (recipeMins(r) > 0 && recipeMins(r) <= 30) : MAINS.includes(filter) ? recipeMain(r) === filter : (r.tags||[]).includes(filter));
+    const pantry = inventory.some(p => stockOf(p) !== 'used') ? [PANTRY_FILTER] : [];
+    return [...pantry, ...quick, ...tags, ...mains];
+  }, [recipes, inventory.length > 0]);
+  // "From the pantry": recipes you can make with what's in, or nearly (two things short at most)
+  const missing = useMemo(() => filter === PANTRY_FILTER ? Object.fromEntries(recipes.map(r => [r.id, pantryMissing(r, inventory)])) : {}, [filter, recipes, inventory]);
+  const matchesFilter = r => !filter || (filter === PANTRY_FILTER ? (missing[r.id] && missing[r.id].length <= 2) : filter === 'Under 30 min' ? (recipeMins(r) > 0 && recipeMins(r) <= 30) : MAINS.includes(filter) ? recipeMain(r) === filter : (r.tags||[]).includes(filter));
   const timesHad = id => meals.byKey['r:' + id]?.dates.length || 0;
   const byName = (a, b) => (a.name||'').localeCompare(b.name||'');
   const sorters = {
@@ -3080,7 +3314,9 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared, nav,
     recent: (a, b) => lastHad(b.id).localeCompare(lastHad(a.id)) || byName(a, b),
     often: (a, b) => timesHad(b.id) - timesHad(a.id) || byName(a, b),
   };
-  const filtered = recipes.filter(r => r.name?.toLowerCase().includes(search.toLowerCase()) && matchesFilter(r)).sort(sorters[sort] || byName);
+  const found = {}; recipes.forEach(r => { const m = recipeSearch(r, search); if (m) found[r.id] = m; });
+  const filtered = recipes.filter(r => found[r.id] && matchesFilter(r)).sort((a, b) =>
+    (search.trim() ? found[a.id].rank - found[b.id].rank : 0) || (filter === PANTRY_FILTER ? missing[a.id].length - missing[b.id].length : 0) || (sorters[sort] || byName)(a, b));
   const pickSort = s => { setSort(s); try { localStorage.setItem('kitchen_recipe_sort', s); } catch(e) {} };
   // view: null | 'add' | 'edit' | recipe id (looked up so the detail shows live data)
   const viewRecipe = typeof view==='string' && view!=='add' && view!=='edit' ? recipes.find(r=>r.id===view) : null;
@@ -3294,7 +3530,7 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared, nav,
     {recipes.length>0 && (
       <div style={{position:'relative',marginBottom:10}}>
         <span style={{position:'absolute',left:12,top:'50%',transform:'translateY(-50%)',color:'var(--text-muted)',pointerEvents:'none',display:'flex'}}>{Icon.search}</span>
-        <input type="search" style={{paddingLeft:36}} placeholder="Search recipes" value={search} onChange={e=>setSearch(e.target.value)} />
+        <input type="search" style={{paddingLeft:36}} placeholder="Search recipes" aria-label="Search recipes or ingredients" title="Search by name, tag or ingredient" value={search} onChange={e=>setSearch(e.target.value)} />
       </div>
     )}
     {filterOpts.length>1 && (
@@ -3317,7 +3553,7 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared, nav,
     {recipes.length===0 ? (
       <EmptyState icon={Icon.book} title="No recipes yet" msg="Add your favourites, or import one from a recipe website." action="Add recipe" onAction={openAdd} />
     ) : filtered.length===0 ? (
-      <p style={{textAlign:'center',color:'var(--text-muted)',padding:20}}>No recipes match{search ? ` “${search}”` : ''}{filter ? ` in ${filter}` : ''}.</p>
+      <p style={{textAlign:'center',color:'var(--text-muted)',padding:20}}>{filter === PANTRY_FILTER && !search ? "Nothing you can make from the pantry right now (allowing for two missing things). Add what you've bought on the Pantry tab." : <>No recipes match{search ? ` “${search}”` : ''}{filter ? ` in ${filter}` : ''}.</>}</p>
     ) : (
       <div style={isDesktop ? S.cardGrid : {}}>
         {filtered.map(r => {
@@ -3329,6 +3565,9 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared, nav,
               <div style={{flex:1,minWidth:0}}>
                 <div style={{...S.itemName,fontSize:'.95rem',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{r.name}</div>
                 {(r.rating>0 || meta) && <div style={{...S.itemMeta,display:'flex',alignItems:'center',gap:6}}><Rating value={r.rating} />{r.rating>0 && meta && <span>·</span>}{meta && <span>{meta}</span>}</div>}
+                {found[r.id]?.ing && <div style={{...S.itemMeta,color:'var(--accent)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>Uses {found[r.id].ing.toLowerCase()}</div>}
+                {filter === PANTRY_FILTER && missing[r.id] && <div style={{...S.itemMeta,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',color: missing[r.id].length ? 'var(--warning)' : 'var(--success)'}}>
+                  {missing[r.id].length ? `Need ${missing[r.id].join(' and ').toLowerCase()}` : 'You have everything'}</div>}
                 {(() => { const lh = lastHad(r.id), n = meals.next['r:' + r.id];
                   return <div style={{...S.itemMeta,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>
                     {lh ? `Had ${hadAgo(lh)}` : 'Not had yet'}{sort === 'often' && timesHad(r.id) > 1 ? ` · ${timesHad(r.id)} times` : ''}
@@ -3353,6 +3592,7 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared, nav,
     <Overlay open={view==='add'||view==='edit'} onClose={cancelForm} title={view==='edit'?'Edit recipe':'Add recipe'}>
       {form && RecipeForm()}
     </Overlay>
+    <Toast flash={recFlash} onDone={() => setRecFlash(null)} />
     <Overlay open={!!viewRecipe} onClose={()=>setView(null)} title={viewRecipe?.name||''} wide={isDesktop ? 'xl' : false}>
       {viewRecipe && RecipeDetail({recipe:viewRecipe})}
     </Overlay>
@@ -3366,6 +3606,25 @@ const AUTO_USE_CATS = new Set(['Fruit & Veg', 'Fridge', 'Meat & Fish']);
 const NAME_FILLER = new Set('fresh british large small medium free range organic finest ripe loose pack of the and x whole'.split(' '));
 const PROCESSED = new Set('puree paste stock sauce powder dried ground tinned tin can canned frozen flake oil ketchup granule cube jar passata chutney jam vinegar seasoning'.split(' '));
 const nameWords = s => ingKey(s).replace(/[^a-z ]/g, ' ').split(/\s+/).filter(w => w && !NAME_FILLER.has(w)).map(singular);
+// Search a recipe by name, then tags and type, then ingredients. Returns null (no match),
+// or { rank, ing } where ing is the matching ingredient's name.
+function recipeSearch(r, q) {
+  q = (q || '').trim().toLowerCase();
+  if (!q) return { rank: 0 };
+  if ((r.name || '').toLowerCase().includes(q)) return { rank: 0 };
+  if ([...(r.tags || []), recipeMain(r)].some(t => t && t.toLowerCase().includes(q))) return { rank: 1 };
+  const k = ingKey(q), ing = (r.ingredients || []).find(i => i.name && (i.name.toLowerCase().includes(q) || (k && ingKey(i.name).includes(k))));
+  return ing ? { rank: 2, ing: ing.name } : null;
+}
+// What a recipe needs that isn't in the pantry (cupboard staples like salt and oil are assumed)
+function pantryMissing(r, inventory) {
+  const have = inventory.filter(p => stockOf(p) !== 'used');
+  const keys = new Set(have.map(p => ingKey(p.name))), words = have.map(p => nameWords(p.name));
+  const ings = (r.ingredients || []).filter(i => i.name && i.name.trim());
+  if (!ings.length) return null;
+  return ings.filter(i => { const k = ingKey(i.name); if (!k || STAPLES.has(k) || keys.has(k)) return false;
+    return !(nameWords(i.name).length && words.some(w => ingredientUses(i.name, w))); }).map(i => ingClean(i.name));
+}
 function ingredientUses(ingName, pantryWords) {
   if (!ingName || STAPLES.has(ingKey(ingName))) return false;
   const iw = nameWords(ingName); if (!iw.length || !pantryWords.length) return false;
@@ -4011,17 +4270,38 @@ function ShoppingTab({data, update, isDesktop}) {
     }
   }
 
+  // Things you bought that the pantry doesn't know about yet go into it (ticking already
+  // restocks the ones it does). Household bits are left out. Returns an undo.
+  function stockPantry(bought) {
+    const seen = new Set(), add = [];
+    bought.forEach(i => {
+      const key = ingKey(i.name), words = nameWords(i.name);
+      if (!key || seen.has(key) || i.category === 'Household') return;
+      seen.add(key);
+      if (inventory.some(p => ingKey(p.name) === key || (words.length && ingredientUses(i.name, nameWords(p.name))))) return;
+      add.push({ id: genId(), name: i.name, category: CATEGORIES.includes(i.category) ? i.category : guessCategory(i.name), purchases: [i.boughtOn || localDate()], createdAt: new Date().toISOString(), fromShop: true });
+    });
+    if (!add.length) return { n: 0, undo: () => {} };
+    update('inventory', inv => [...inv, ...add]);
+    const ids = new Set(add.map(a => a.id));
+    return { n: add.length, undo: () => update('inventory', inv => inv.filter(p => !ids.has(p.id))) };
+  }
+  const pantryNote = n => n ? ` · ${n} new thing${n > 1 ? 's' : ''} added to the pantry` : '';
   function clearChecked() {
-    update('shopping', list => list.filter(i => isHist(i) || !(i.checked && inView(i))));
+    const removed = mine.filter(i => i.checked), ids = new Set(removed.map(i => i.id));
+    update('shopping', list => list.filter(i => !ids.has(i.id)));
+    const p = stockPantry(removed);
+    setFlash({ msg: `Cleared ${removed.length}${pantryNote(p.n)}`, undo: () => { update('shopping', list => [...list, ...removed.filter(r => !list.some(i => i.id === r.id))]); p.undo(); } });
   }
   // After the main shop: clear what you got, and move whatever's left to Extras
   function finishShop() {
     const done = new Set(mine.filter(i => i.checked).map(i => i.id)), left = new Set(mine.filter(i => !i.checked).map(i => i.id));
     const removed = shopping.filter(i => done.has(i.id));
     update('shopping', list => list.filter(i => !done.has(i.id)).map(i => left.has(i.id) ? { ...i, list:'extras' } : i));
-    setFlash({ msg: `Moved ${left.size} to Extras`, undo: () => update('shopping', list => [
+    const p = stockPantry(removed);
+    setFlash({ msg: `Moved ${left.size} to Extras${pantryNote(p.n)}`, undo: () => { update('shopping', list => [
       ...list.map(i => { if (!left.has(i.id)) return i; const { list: _l, ...rest } = i; return rest; }),
-      ...removed.filter(r => !list.some(i => i.id === r.id))]) });
+      ...removed.filter(r => !list.some(i => i.id === r.id))]); p.undo(); } });
   }
   function setItem(id, fn) { update('shopping', list => list.map(i => i.id === id ? fn(i) : i)); }
   function moveItem(item) {
@@ -4039,7 +4319,7 @@ function ShoppingTab({data, update, isDesktop}) {
   }
   function addFromPlan(list) {
     const fresh = list.filter(it => !openKeys.has(it.key));
-    update('shopping', l => [...l, ...fresh.map(it => ({ id:genId(), name:it.name, qty:it.qty || '', category:it.category, checked:false, fromRecipe:it.from.join(', '), addedAt:new Date().toISOString() }))]);
+    update('shopping', l => [...l, ...fresh.map(it => ({ id:genId(), name:it.name, qty:it.qty || '', category:it.category, checked:false, fromRecipe:it.from.join(', '), ...(fromPlan.target && { planWeek }), addedAt:new Date().toISOString() }))]);
     if (fresh.length > 1) setFlash({ msg: `Added ${fresh.length} items for your meals` });
   }
   function hidePlanItem(it) {
@@ -4104,7 +4384,7 @@ function ShoppingTab({data, update, isDesktop}) {
       <div style={{...S.card,display:'flex',alignItems:'center',gap:12,background:'var(--accent-bg)',borderColor:'transparent',...narrow}}>
         <div style={{flex:1,minWidth:0}}>
           <div style={{fontWeight:600,fontSize:'.88rem'}}>Couldn't get everything?</div>
-          <div style={S.itemMeta}>Clear what you got and move the {toBuy.main} left to Extras.</div>
+          <div style={S.itemMeta}>Clears what you got (new things go into the pantry) and moves the {toBuy.main} left to Extras.</div>
         </div>
         <Btn primary sm onClick={finishShop}>Finish shop</Btn>
       </div>
@@ -4636,6 +4916,7 @@ function SidebarGlance({ data, setTab }) {
 
 function MainApp({session, tab, setTab, kitchen, joinCode, clearJoin}) {
   const {data, update, sync, syncNow, settingsOk} = useKitchenData(kitchen.home.id, session.user.id);
+  useAutoBackup(data);
   const [showSettings, setShowSettings] = useState(!!joinCode);
   const [showKeys, setShowKeys] = useState(false);
   const [nav, setNav] = useState(null); // a shortcut for the Recipes tab to act on
