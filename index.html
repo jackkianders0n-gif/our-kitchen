@@ -80,7 +80,7 @@ const {useState,useEffect,useCallback,useMemo,useRef,createContext,useContext} =
 // ======================== CONFIG ========================
 const SUPABASE_URL = 'https://wvedhcuebfdfkhfvphlb.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_bkeGnvruQEz3MsVDZiJ03g_bhXXDjgC';
-const APP_VERSION = '1.18.0';
+const APP_VERSION = '1.18.1';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, storageKey: 'kitchen-auth' }
 });
@@ -1742,25 +1742,27 @@ function combineIngredients(meals) {
   return [...map.values()].map(({ names, ...e }) => ({ ...e, name: ingLabel(names), qty: combineQty(e.qtys) }));
 }
 
-function ShopFromPlan({ plan, recipeMap, inventory, shopping, todayIdx, onAdd, onClose }) {
+function ShopFromPlan({ plan, weekKey, recipeMap, inventory, shopping, settings, todayIdx, onAdd, onClose }) {
   const meals = useMemo(() => weekMeals(plan, recipeMap), [plan, recipeMap]);
   const [mealOn, setMealOn] = useState(() => { const o = {}; meals.forEach(m => o[m.key] = m.di >= todayIdx); return o; });
   const [over, setOver] = useState({});
   const items = useMemo(() => combineIngredients(meals.filter(m => mealOn[m.key])), [meals, mealOn]);
-  const onList = useMemo(() => new Set(shopping.filter(i => !i.checked).map(i => ingKey(i.name))), [shopping]);
+  const known = useMemo(() => shopKnown({ shopping, inventory, settings }, weekKey), [shopping, inventory, settings, weekKey]);
   const pantry = useMemo(() => { const m = new Map(); inventory.forEach(i => m.set(ingKey(i.name), i)); return m; }, [inventory]);
-  function reason(it) {
-    if (onList.has(it.key)) return 'Already on your list';
-    const inv = pantry.get(it.key);
-    if (inv?.purchases?.length && stockOf(inv) === 'in') {
-      const last = [...inv.purchases].sort().pop(), ago = daysAgo(last), r = calcRestock(inv.purchases);
-      if (r ? !r.isOverdue : ago <= 7) return `Bought ${relDate(last).toLowerCase()}`;
-    }
-    if (STAPLES.has(it.key)) return 'Cupboard staple';
-    return null;
-  }
-  const rows = items.map(it => { const why = reason(it); return { ...it, why, on: over[it.key] ?? !why }; });
+  const rows = items.map(it => { const k = known(it); return { ...it, why: k?.why || null, kind: k?.kind || null, on: over[it.key] ?? !k }; });
   const chosen = rows.filter(r => r.on);
+  // What you leave unticked (or the meals you untick) won't be offered again on the list this week
+  function add() {
+    const picked = new Set(chosen.map(r => r.key)), skip = {};
+    combineIngredients(meals.filter(m => m.di >= todayIdx)).forEach(it => {
+      if (picked.has(it.key)) return;
+      const k = known(it);
+      if (!k || k.kind === 'skip' || k.kind === 'bought' || k.kind === 'pantry') skip[it.key] = skipValue(it.from);
+    });
+    onAdd(chosen.map(r => ({
+      id: genId(), name: r.name, qty: r.qty, category: pantry.get(r.key)?.category || guessCategory(r.name),
+      checked: false, fromRecipe: r.from.join(', '), addedAt: new Date().toISOString() })), skip, [...picked]);
+  }
   const sectionHead = { fontSize:'.72rem', fontWeight:700, textTransform:'uppercase', letterSpacing:'.06em', color:'var(--text-muted)', margin:'4px 0 6px' };
   if (!meals.length) return <p style={{color:'var(--text-muted)'}}>No recipes or snacks planned this week yet.</p>;
   return (<div>
@@ -1787,11 +1789,11 @@ function ShopFromPlan({ plan, recipeMap, inventory, shopping, todayIdx, onAdd, o
       </div>
     ))}
     <div style={{position:'sticky',bottom:-20,background:'var(--surface)',padding:'14px 0 4px',marginTop:8}}>
-      <Btn primary style={{width:'100%'}} disabled={!chosen.length} onClick={() => onAdd(chosen.map(r => ({
-        id: genId(), name: r.name, qty: r.qty, category: pantry.get(r.key)?.category || guessCategory(r.name),
-        checked: false, fromRecipe: r.from.join(', '), addedAt: new Date().toISOString() })))}>
+      <Btn primary style={{width:'100%'}} disabled={!chosen.length} onClick={add}>
         Add {chosen.length} item{chosen.length !== 1 ? 's' : ''} to list
       </Btn>
+      {rows.some(r => !r.on && r.kind !== 'on' && r.kind !== 'got' && r.kind !== 'staple') &&
+        <p style={{...S.itemMeta,textAlign:'center',margin:'8px 0 0'}}>Anything left unticked won't be suggested on the list this week.</p>}
     </div>
   </div>);
 }
@@ -2058,8 +2060,9 @@ function PlanTab({data, update, isDesktop, cook}) {
   }
 
   useEffect(() => { if (!flash) return; const t = setTimeout(() => setFlash(null), 4000); return () => clearTimeout(t); }, [flash]);
-  function addShopping(items) {
+  function addShopping(items, skip, picked) {
     update('shopping', list => [...list, ...items]);
+    if (skip) update('settings', st => withPlanSkip(st, weekKey, skip, picked));
     setShowShop(false);
     setFlash(`Added ${items.length} item${items.length!==1?'s':''} to your shopping list`);
   }
@@ -2722,7 +2725,7 @@ function PlanTab({data, update, isDesktop, cook}) {
           {picker && RecipePickerContent()}
         </Overlay>
         <Overlay open={showShop} onClose={()=>setShowShop(false)} title={weekOffset === 1 ? 'Shopping for next week' : 'Shopping for this week'}>
-          {showShop && <ShopFromPlan plan={plan} recipeMap={recipeMap} inventory={data.inventory} shopping={data.shopping} todayIdx={todayIdx} onAdd={addShopping} />}
+          {showShop && <ShopFromPlan plan={plan} weekKey={weekKey} recipeMap={recipeMap} inventory={data.inventory} shopping={data.shopping} settings={data.settings} todayIdx={todayIdx} onAdd={addShopping} />}
         </Overlay>
         <Overlay open={!!mealPrepOverlay} onClose={()=>{setMealPrepOverlay(null);setMealPrepSearch('')}} title={mealPrepOverlay==='days'?'Pick days':'Set meal prep'}>
           {MealPrepOverlayContent()}
@@ -2783,7 +2786,7 @@ function PlanTab({data, update, isDesktop, cook}) {
         {picker && RecipePickerContent()}
       </Overlay>
       <Overlay open={showShop} onClose={()=>setShowShop(false)} title={weekOffset === 1 ? 'Shopping for next week' : 'Shopping for this week'}>
-          {showShop && <ShopFromPlan plan={plan} recipeMap={recipeMap} inventory={data.inventory} shopping={data.shopping} todayIdx={todayIdx} onAdd={addShopping} />}
+          {showShop && <ShopFromPlan plan={plan} weekKey={weekKey} recipeMap={recipeMap} inventory={data.inventory} shopping={data.shopping} settings={data.settings} todayIdx={todayIdx} onAdd={addShopping} />}
         </Overlay>
         <Overlay open={!!mealPrepOverlay} onClose={()=>{setMealPrepOverlay(null);setMealPrepSearch('')}} title={mealPrepOverlay==='days'?'Pick days':'Set meal prep'}>
         {MealPrepOverlayContent()}
@@ -3827,6 +3830,46 @@ function shopTarget(shopDays, now = new Date()) {
   const fmt = d => d.toLocaleDateString('en-GB', { day:'numeric', month:'short' });
   return { offset, key: fmtDate(start), label: offset === 0 ? 'this week' : offset === 1 ? 'next week' : `the week of ${fmt(start)}`, range: `${fmt(start)} – ${fmt(end)}` };
 }
+// What we already know about something the plan needs. Used by both the plan's "Shop for…"
+// panel and the list's suggestions, so the two agree.
+function shopKnown({ shopping, inventory, settings }, weekKey, now = new Date()) {
+  const today = localDate(now), open = new Set(), got = new Set();
+  shopping.forEach(i => { if (!isHist(i)) (i.checked ? got : open).add(ingKey(i.name)); });
+  const hist = new Map(shopping.filter(isHist).map(i => [ingKey(i.name), i]));
+  // A week's food is bought the week before it starts, so anything bought since then counts
+  const ago6 = new Date(now); ago6.setDate(ago6.getDate() - 6);
+  let since = localDate(ago6);
+  if (weekKey) { const d = weekKeyDate(weekKey); d.setDate(d.getDate() - 7); const w = localDate(d); if (w > since) since = w; }
+  const skip = settings?.planSkip?.[weekKey] || {};
+  // "Not needed" holds until a meal that wasn't there when you said it also needs it
+  const skipped = it => { const v = skip[it.key]; if (!v) return false; if (v === '*') return true; const had = new Set(v.split('\n')); return it.from.every(f => had.has(f)); };
+  return it => {
+    if (open.has(it.key)) return { kind:'on', why:'Already on your list' };
+    if (got.has(it.key)) return { kind:'got', why:'Ticked off on your list' };
+    if (STAPLES.has(it.key)) return { kind:'staple', why:'Cupboard staple' };
+    if (skipped(it)) return { kind:'skip', why:'You said not needed' };
+    const h = hist.get(it.key), lastH = h?.bought?.length ? [...h.bought].sort().pop() : null;
+    if (lastH && lastH >= since && lastH <= today) return { kind:'bought', why:`Bought ${relDate(lastH).toLowerCase()}` };
+    // In the pantry and bought recently (an exact name, or e.g. "British Red Onions 1kg" for "red onions")
+    const words = nameWords(it.name);
+    const inv = inventory.find(p => stockOf(p) === 'in' && (ingKey(p.name) === it.key || ingredientUses(it.name, nameWords(p.name)) && words.length));
+    const invLast = inv ? lastBought(inv) : null;
+    if (inv && invLast) { const r = calcRestock(inv.purchases); if (r ? !r.isOverdue : daysBetween(parseDate(invLast), parseDate(today)) <= 7) return { kind:'pantry', why:'In the pantry', inv }; }
+    return null;
+  };
+}
+// Remember what you said you don't need for a week (shared with everyone in the kitchen)
+function withPlanSkip(st, weekKey, add, drop = []) {
+  const all = { ...((st || {}).planSkip || {}) }, wk = { ...(all[weekKey] || {}) };
+  Object.entries(add || {}).forEach(([k, v]) => { wk[k] = v; });
+  drop.forEach(k => { delete wk[k]; });
+  all[weekKey] = wk;
+  // keep this week and the ones after it, plus a couple of past weeks
+  const keep = Object.keys(all).sort().reverse().slice(0, 6);
+  Object.keys(all).forEach(k => { if (!keep.includes(k)) delete all[k]; });
+  return { ...(st || {}), planSkip: all };
+}
+const skipValue = from => (from || []).join('\n') || '*';
 function planNeeds({ mealplans, recipes, shopping, inventory, settings }, now = new Date()) {
   const recipeMap = {}; recipes.forEach(r => recipeMap[r.id] = r);
   const ws = getWeekStart(now), todayIdx = (now.getDay() + 1) % 7;
@@ -3838,21 +3881,15 @@ function planNeeds({ mealplans, recipes, shopping, inventory, settings }, now = 
   ];
   const base = { target, weekKey: target ? target.key : fmtDate(ws), planned: meals.length };
   if (!meals.length) return { ...base, items: [], have: [] };
-  const listed = new Set(shopping.filter(i => !isHist(i)).map(i => ingKey(i.name)));
+  const known = shopKnown({ shopping, inventory, settings }, base.weekKey, now);
   const hist = new Map(shopping.filter(isHist).map(i => [ingKey(i.name), i]));
-  const today = localDate(now), items = [], have = [];
+  const items = [], have = [];
   combineIngredients(meals).forEach(it => {
-    if (STAPLES.has(it.key) || listed.has(it.key)) return;
-    const h = hist.get(it.key), lastH = h?.bought?.length ? [...h.bought].sort().pop() : null;
-    const words = nameWords(it.name);
-    // In the pantry and bought recently (an exact name, or e.g. "British Red Onions 1kg" for "red onions")
-    const inv = inventory.find(p => stockOf(p) === 'in' && (ingKey(p.name) === it.key || ingredientUses(it.name, nameWords(p.name)) && words.length));
-    const invLast = inv ? lastBought(inv) : null;
-    const fresh = d => d && daysBetween(parseDate(d), parseDate(today)) <= 4;
-    const pantryHas = inv && invLast && (() => { const r = calcRestock(inv.purchases); return r ? !r.isOverdue : daysBetween(parseDate(invLast), parseDate(today)) <= 7; })();
+    const k = known(it);
+    if (k && (k.kind === 'on' || k.kind === 'got' || k.kind === 'staple')) return;
+    const inv = k?.inv || inventory.find(p => ingKey(p.name) === it.key), h = hist.get(it.key);
     const category = (inv && inv.category !== 'Other' && inv.category) || (h && h.category !== 'Other' && h.category) || guessCategory(it.name);
-    if (fresh(lastH)) { have.push({ ...it, why: `bought ${relDate(lastH).toLowerCase()}` }); return; }
-    if (pantryHas) { have.push({ ...it, why: 'in the pantry' }); return; }
+    if (k) { have.push({ ...it, category, skipped: k.kind === 'skip', why: k.why.charAt(0).toLowerCase() + k.why.slice(1) }); return; }
     items.push({ ...it, category });
   });
   return { ...base, items, have };
@@ -3890,9 +3927,21 @@ function ShoppingTab({data, update, isDesktop}) {
   const [moreSugg, setMoreSugg] = useState(false);
   const [morePlan, setMorePlan] = useState(false);
   const [showHave, setShowHave] = useState(false);
-  const [planHidden, setPlanHidden] = useState(() => { try { return JSON.parse(localStorage.getItem('kitchen_plan_hidden')) || {}; } catch(e) { return {}; } });
   const [flash, setFlash] = useFlash();
-  const [hidden, setHidden] = useState(() => { try { return JSON.parse(localStorage.getItem('kitchen_shop_hidden')) || {}; } catch(e) { return {}; } });
+  // "Not needed" and "Not this time" are kept in the kitchen's settings, so both phones see them
+  const hidden = data.settings?.shopSkip || {};
+  useEffect(() => {
+    // bring over what was saved on this phone before they were shared
+    let ph = {}, sh = {};
+    try { ph = JSON.parse(localStorage.getItem('kitchen_plan_hidden')) || {}; sh = JSON.parse(localStorage.getItem('kitchen_shop_hidden')) || {}; } catch(e) {}
+    if (!Object.keys(ph).length && !Object.keys(sh).length) return;
+    update('settings', st => {
+      let n = { ...(st || {}), shopSkip: { ...sh, ...((st || {}).shopSkip || {}) } };
+      Object.entries(ph).forEach(([wk, keys]) => { if (Array.isArray(keys)) n = withPlanSkip(n, wk, Object.fromEntries(keys.map(k => [k, '*']))); });
+      return n;
+    });
+    try { localStorage.removeItem('kitchen_plan_hidden'); localStorage.removeItem('kitchen_shop_hidden'); } catch(e) {}
+  }, []);
 
   const extras = which === 'extras';
   const items = useMemo(() => shopping.filter(i => !isHist(i)), [shopping]);
@@ -3905,9 +3954,9 @@ function ShoppingTab({data, update, isDesktop}) {
     return { groups, checked: mine.filter(i => i.checked) };
   }, [shopping, which]);
   const cands = useMemo(() => shopCandidates(shopping, inventory), [shopping, inventory]);
-  const fromPlan = useMemo(() => planNeeds(data), [data.mealplans, data.recipes, shopping, inventory, data.settings?.shopDays]);
+  const fromPlan = useMemo(() => planNeeds(data), [data.mealplans, data.recipes, shopping, inventory, data.settings?.shopDays, data.settings?.planSkip]);
   const planWeek = fromPlan.weekKey;
-  const planItems = fromPlan.items.filter(it => !(planHidden[planWeek] || []).includes(it.key));
+  const planItems = fromPlan.items;
   const planKeys = new Set(planItems.map(i => i.key));
   const suggestions = useMemo(() => dueSuggestions(cands, shopping).filter(s => hidden[s.key] !== suggKey(s)), [cands, shopping, hidden])
     .filter(s => !planKeys.has(s.key));
@@ -3935,7 +3984,8 @@ function ShoppingTab({data, update, isDesktop}) {
   // Swiping an item away: remove it, with Undo
   function removeItem(item) {
     update('shopping', list => list.filter(i => i.id !== item.id));
-    setFlash({ msg: `Removed ${item.name}`, undo: () => update('shopping', list => list.some(i => i.id === item.id) ? list : [...list, item]) });
+    const unskip = forgetFromPlan(item);
+    setFlash({ msg: `Removed ${item.name}`, undo: () => { update('shopping', list => list.some(i => i.id === item.id) ? list : [...list, item]); unskip && unskip(); } });
   }
   function toggleCheck(item) {
     const date = localDate(), key = ingKey(item.name);
@@ -3981,8 +4031,11 @@ function ShoppingTab({data, update, isDesktop}) {
     setFlash({ msg: `Moved ${item.name} to ${toExtras ? 'Extras' : 'the main shop'}` });
   }
   function hide(s) {
-    const next = { ...hidden, [s.key]: suggKey(s) };
-    setHidden(next); try { localStorage.setItem('kitchen_shop_hidden', JSON.stringify(next)); } catch(e) {}
+    update('settings', st => {
+      const cur = { ...((st || {}).shopSkip || {}), [s.key]: suggKey(s) };
+      const keys = Object.keys(cur); if (keys.length > 200) keys.slice(0, keys.length - 200).forEach(k => delete cur[k]);
+      return { ...(st || {}), shopSkip: cur };
+    });
   }
   function addFromPlan(list) {
     const fresh = list.filter(it => !openKeys.has(it.key));
@@ -3990,11 +4043,17 @@ function ShoppingTab({data, update, isDesktop}) {
     if (fresh.length > 1) setFlash({ msg: `Added ${fresh.length} items for your meals` });
   }
   function hidePlanItem(it) {
-    // "Not needed" lasts for this week only; keep the last few weeks
-    const next = { [planWeek]: [...(planHidden[planWeek] || []), it.key] };
-    Object.keys(planHidden).sort().reverse().filter(k => k !== planWeek).slice(0, 2).forEach(k => next[k] = planHidden[k]);
-    setPlanHidden(next); try { localStorage.setItem('kitchen_plan_hidden', JSON.stringify(next)); } catch(e) {}
+    // "Not needed" lasts for this week only
+    update('settings', st => withPlanSkip(st, planWeek, { [it.key]: skipValue(it.from) }));
   }
+  // Taking a recipe's ingredient off the list: don't offer it again for that week's meals
+  function forgetFromPlan(item) {
+    if (!item.fromRecipe || item.checked) return null;
+    const key = ingKey(item.name), had = settingsSkip()[key];
+    update('settings', st => withPlanSkip(st, planWeek, { [key]: skipValue(item.fromRecipe.split(', ')) }));
+    return () => update('settings', st => had ? withPlanSkip(st, planWeek, { [key]: had }) : withPlanSkip(st, planWeek, {}, [key]));
+  }
+  const settingsSkip = () => data.settings?.planSkip?.[planWeek] || {};
   function addSuggestions(list) {
     const fresh = list.filter(s => !openKeys.has(s.key));
     update('shopping', l => [...l, ...fresh.map(s => ({ id:genId(), name:s.name, qty:'', category:s.category, checked:false, addedAt:new Date().toISOString() }))]);
@@ -4083,7 +4142,7 @@ function ShoppingTab({data, update, isDesktop}) {
         {planItems.length > 5 && <button style={{...S.btnGhost,padding:'6px 0',display:'block'}} onClick={() => setMorePlan(!morePlan)}>{morePlan ? 'Show fewer' : `Show ${planItems.length - 5} more`}</button>}
         {fromPlan.have.length > 0 && <div style={{borderTop:'1px solid var(--border)',padding:'6px 0'}}>
           <button style={{...S.btnGhost,padding:'2px 0',fontSize:'.78rem',textAlign:'left'}} onClick={() => setShowHave(!showHave)}>
-            {showHave ? 'Hide' : `${fromPlan.have.length} more you probably have`}{showHave ? '' : ': ' + fromPlan.have.slice(0, 3).map(i => i.name).join(', ') + (fromPlan.have.length > 3 ? '…' : '')}
+            {showHave ? 'Hide' : `${fromPlan.have.length} more you ${fromPlan.have.some(i => i.skipped) ? 'have or said you don\'t need' : 'probably have'}`}{showHave ? '' : ': ' + fromPlan.have.slice(0, 3).map(i => i.name).join(', ') + (fromPlan.have.length > 3 ? '…' : '')}
           </button>
           {showHave && fromPlan.have.map(it => (
             <div key={it.key} style={{display:'flex',alignItems:'center',gap:10,padding:'6px 0'}}>
@@ -4091,7 +4150,7 @@ function ShoppingTab({data, update, isDesktop}) {
                 <div style={{...S.itemName,color:'var(--text-muted)'}}>{it.name}</div>
                 <div style={S.itemMeta}>{it.why[0].toUpperCase() + it.why.slice(1)} · for {it.from.join(', ')}</div>
               </div>
-              <button aria-label={`Add ${it.name}`} style={{...roundBtn,background:'var(--accent-bg)',color:'var(--accent)'}} onClick={() => addFromPlan([{ ...it, category: guessCategory(it.name) }])}>{Icon.plus}</button>
+              <button className="hit" aria-label={`Add ${it.name}`} style={{...roundBtn,background:'var(--accent-bg)',color:'var(--accent)'}} onClick={() => addFromPlan([it])}>{Icon.plus}</button>
             </div>
           ))}
         </div>}
@@ -4164,7 +4223,7 @@ function ShoppingTab({data, update, isDesktop}) {
     {editing && <ShopItemSheet key={editing.id} item={editing} onClose={() => setEditId(null)}
       onSave={v => { setItem(editing.id, i => ({ ...i, ...v })); setEditId(null); }}
       onMove={() => moveItem(editing)}
-      onDelete={() => { update('shopping', list => list.filter(i => i.id !== editing.id)); setEditId(null); }} />}
+      onDelete={() => { removeItem(editing); setEditId(null); }} />}
   </div>);
 }
 
