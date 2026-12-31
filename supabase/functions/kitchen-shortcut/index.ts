@@ -46,7 +46,63 @@ export function splitItems(text: string): string[] {
     .map(s => s[0].toUpperCase() + s.slice(1))
     .slice(0, 20);
 }
-const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim().replace(/(es|s)$/, '');
+// Same as ingKey in index.html, so "onions" said to Siri matches "onion" on the list.
+// What you'd actually buy, from how a recipe or a receipt names it:
+// "2 large onions, finely chopped" -> "onion", "400g tin of tomatoes" -> "chopped tomatoes",
+// "zest of 1 lemon" -> "lemon", "cilantro" -> "coriander". Different things stay different:
+// red onion, cherry tomatoes, chopped tomatoes and tomato puree are each their own item.
+const ING_LEAD = /^(?:\d+(?:[\/.]\d+)?|[½¼¾⅓⅔]|a|an|one|two|three|four|five|six|x|of|tins?|cans?|jars?|packs?|packets?|bunch(?:es)?|handfuls?|pinch(?:es)?|cloves?|sprigs?|heads?|knobs?|splash(?:es)?|drizzle|dash(?:es)?|bulbs?|bags?|box(?:es)?|cartons?|bottles?|tbsps?|tsps?|tablespoons?|teaspoons?|cups?|sticks?|slices?|rashers?|fillets?|stalks?|g|kg|ml|l|lb|oz)\b\.?\s+/;
+const ING_TRAIL = /\s+(?:cloves?|fillets?|bulbs?|cubes?|pots?|bunch(?:es)?|sprigs?|tins?|cans?|rashers?|slices?)$/;
+const ING_DROP = ['extra virgin', 'extra-virgin', 'free range', 'free-range', 'good quality', 'good-quality', 'best quality', 'extra mature', 'vine ripened', 'vine-ripened',
+  'on the vine', 'room temperature', 'at room temperature', 'medium-sized', 'extra-large', 'extra large', 'large', 'small', 'medium', 'big', 'jumbo', 'fresh', 'freshly', 'ripe',
+  'organic', 'british', 'lean', 'extra-lean', 'skinless', 'boneless', 'skin-on', 'bone-in', 'unwaxed', 'mature', 'loose', 'cracked',
+  'chopped', 'finely', 'roughly', 'coarsely', 'thinly', 'diced', 'sliced', 'grated', 'peeled', 'deseeded', 'de-seeded', 'halved', 'quartered', 'trimmed',
+  'washed', 'rinsed', 'drained', 'cubed', 'shredded', 'torn', 'picked', 'beaten', 'softened', 'melted', 'crumbled', 'julienned', 'minced', 'crushed', 'zested', 'juiced', 'vine'];
+const ING_DROP_RE = new RegExp('\\b(?:' + ING_DROP.map(w => w.replace(/[-]/g, '[- ]?')).join('|') + ')\\b', 'g');
+const ING_SAME: [RegExp, string][] = [ // other names for the same thing, after the words above are gone
+  [/\b(?:scallion|green onion)s?\b/g, 'spring onions'], [/\bcilantro\b/g, 'coriander'], [/\bzucchinis?\b/g, 'courgettes'], [/\beggplants?\b/g, 'aubergines'],
+  [/\bgarbanzo beans?\b/g, 'chickpeas'], [/\bheavy cream\b/g, 'double cream'], [/\ball[- ]purpose flour\b/g, 'plain flour'], [/\bsuperfine sugar\b/g, 'caster sugar'],
+  [/\bchil(?:i|e|ly)\b/g, 'chilli'], [/\bchil(?:ies|es|is)\b/g, 'chillies'], [/\bshrimps?\b/g, 'prawns'], [/\barugula\b/g, 'rocket'], [/\bparmigiano[- ]reggiano\b/g, 'parmesan'],
+  [/\b(?:white|brown|yellow|spanish) onion/g, 'onion'], [/\b(red|green|yellow|orange) bell pepper/g, '$1 pepper'], [/\b(?:un)?salted butter\b/g, 'butter'],
+  [/\b(cheddar|parmesan|feta|mozzarella|halloumi|gruy[eè]re|emmental|stilton|brie|manchego|pecorino|ricotta|mascarpone|red leicester) cheese\b/g, '$1'],
+];
+function singular(w: string) {
+  if (w.length < 4 || /(?:us|ss|is|ous)$/.test(w)) return w;
+  if (/illies$/.test(w)) return w.slice(0, -2);
+  if (/ies$/.test(w)) return w.slice(0, -3) + 'y';
+  if (/oes$/.test(w)) return w.slice(0, -2);
+  if (/(?:ch|sh|x|ss)es$/.test(w)) return w.slice(0, -2);
+  if (/s$/.test(w)) return w.slice(0, -1);
+  return w;
+}
+// The name with the quantity, size and preparation taken out, as it would read on a list
+function ingClean(name: unknown) {
+  let s = String(name || '').toLowerCase().replace(/[’`]/g, "'").replace(/&/g, ' and ');
+  s = s.split(',')[0].replace(/\(.*?\)/g, ' ').replace(/\s+/g, ' ').trim();
+  s = s.replace(/\s+\b(?:to serve|to garnish|for (?:serving|garnish|garnishing|frying|drizzling|dusting|greasing)|plus (?:extra|more)\b.*|optional)\b.*$/, '');
+  s = s.replace(/\b\d+(?:\.\d+)?\s*%\s*(?:fat\b)?/g, ' ').replace(/\b\d+(?:\.\d+)?\s*(?:g|kg|ml|l|cl|oz|lb)\b/g, ' ').replace(/\b\d+\s*x\b/g, ' ').replace(/\s+/g, ' ').trim();
+  // Things that change what you buy, before the words they use are dropped
+  const keep = /\b(?:cherry|plum|sun-?dried|pur[eé]e|paste|passata|ketchup|sauce|soup|juice|salsa)\b/;
+  if (/\btomato/.test(s) && /\b(?:tins?|cans?|tinned|canned|chopped|crushed|diced)\b/.test(s) && !keep.test(s)) return 'chopped tomatoes';
+  s = s.replace(/\b(?:minced|ground)\s+(beef|pork|lamb|turkey|chicken|steak)\b/g, '$1 mince').replace(/^(?:lean\s+|extra[- ]lean\s+)?mince$/, 'beef mince');
+  s = s.replace(/\b(?:freshly\s+)?(?:ground\s+|cracked\s+)?black\s+pepper(?:corns)?\b/g, 'black pepper').replace(/\bfreshly\s+ground\s+pepper\b/g, 'black pepper');
+  s = s.replace(/\b(?:(?:crushed|dried)\s+(?:red\s+)?chill?i(?:es|s)?(?:\s+flakes)?|red pepper flakes|chill?i flakes)\b/g, 'chilli flakes');
+  s = s.replace(/^(?:the\s+)?(?:finely\s+)?(?:grated\s+)?(?:zest|juice|zest and juice|juice and zest)\s+of\s+(?:\S+\s+)?(lemon|lime|orange)s?\b.*$/, '$1');
+  s = s.replace(/\b(lemon|lime)s?\s+(?:juice|zest)\b/g, '$1');
+  for (let i = 0; i < 4 && ING_LEAD.test(s); i++) { const t = s.replace(ING_LEAD, ''); if (!t.trim()) break; s = t; }
+  s = s.replace(ING_DROP_RE, ' ').replace(/\s+/g, ' ').trim();
+  for (let i = 0; i < 4 && ING_LEAD.test(s); i++) { const t = s.replace(ING_LEAD, ''); if (!t.trim()) break; s = t; }
+  const t = s.replace(ING_TRAIL, ''); if (t.trim()) s = t;
+  s = s.replace(/^(?:and|of|or)\s+|\s+(?:and|of|or)$/g, '').trim();
+  if (s === 'pepper') s = 'black pepper'; // "peppers" are the vegetable
+  return s || String(name || '').toLowerCase().split(',')[0].trim();
+}
+// "Onions, finely chopped", "1 large onion" and "onion" are the same thing to buy
+export function ingKey(name: unknown) {
+  let s = ingClean(name).normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  ING_SAME.forEach(([re, to]) => { s = s.replace(re, to); });
+  return s.split(/\s+/).filter(Boolean).map(singular).join(' ');
+}
 export function joinWords(a: string[]) {
   return a.length <= 1 ? (a[0] || '') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
 }
@@ -57,12 +113,12 @@ type Item = Record<string, any>;
 export function addItems(list: Item[], text: string, now = new Date()) {
   const names = splitItems(text);
   if (!names.length) return { list, reply: "I didn't catch anything to add." };
-  const have = new Set(list.filter(i => !i.checked).map(i => norm(String(i.name || ''))));
+  const have = new Set(list.filter(i => !i.checked && !i.hist).map(i => ingKey(String(i.name || ''))));
   const added: string[] = [], already: string[] = [];
   const next = [...list];
   for (const name of names) {
-    if (have.has(norm(name))) { already.push(name); continue; }
-    have.add(norm(name)); added.push(name);
+    if (have.has(ingKey(name))) { already.push(name); continue; }
+    have.add(ingKey(name)); added.push(name);
     next.push({ id: now.getTime().toString(36) + Math.random().toString(36).slice(2, 7), name, qty: '', category: guessCategory(name),
       checked: false, addedAt: now.toISOString(), addedBy: 'Siri' });
   }
