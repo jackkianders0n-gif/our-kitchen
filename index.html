@@ -16,22 +16,22 @@
 :root {
   --bg: #FFF9F5; --surface: #FFFFFF; --text: #2C1E10; --text-muted: #8C7B6E;
   --accent: #D4715E; --accent-hover: #C0634F; --accent-bg: #FFF0EA; --accent-text: #FFF;
-  --border: #EDE4DB; --warning: #B45309; --warning-bg: #FEF3C7;
+  --border: #EFE7DF; --warning: #B45309; --warning-bg: #FEF3C7; --fill: #F4EDE6; --shadow: 0 1px 2px rgba(44,30,16,.05), 0 2px 8px rgba(44,30,16,.04);
   --danger: #C53030; --danger-bg: #FED7D7; --success: #6B9B6E; --success-bg: #E8F2E8;
   --overlay: rgba(44,30,16,0.35);
   --sidebar-w: 200px; --content-max: 960px;
 }
 @media(prefers-color-scheme:dark){:root:not([data-theme="light"]){
-  --bg: #1A1512; --surface: #262019; --text: #F0E8E0; --text-muted: #A09488;
-  --accent: #E8876E; --accent-hover: #D57A62; --accent-bg: #2D1F18; --accent-text: #FFF;
-  --border: #3A302A; --warning: #FBBF24; --warning-bg: #332D14;
+  --bg: #1B1714; --surface: #25201C; --text: #F2EBE4; --text-muted: #A3988D;
+  --accent: #E8876E; --accent-hover: #D57A62; --accent-bg: #33231B; --accent-text: #FFF;
+  --border: #342C26; --warning: #F5B942; --warning-bg: #332D14; --fill: #2F2924; --shadow: none;
   --danger: #FC8181; --danger-bg: #3B1A1A; --success: #68D391; --success-bg: #1A2E1A;
   --overlay: rgba(0,0,0,0.55); color-scheme: dark;
 }}
 :root[data-theme="dark"]{
-  --bg: #1A1512; --surface: #262019; --text: #F0E8E0; --text-muted: #A09488;
-  --accent: #E8876E; --accent-hover: #D57A62; --accent-bg: #2D1F18; --accent-text: #FFF;
-  --border: #3A302A; --warning: #FBBF24; --warning-bg: #332D14;
+  --bg: #1B1714; --surface: #25201C; --text: #F2EBE4; --text-muted: #A3988D;
+  --accent: #E8876E; --accent-hover: #D57A62; --accent-bg: #33231B; --accent-text: #FFF;
+  --border: #342C26; --warning: #F5B942; --warning-bg: #332D14; --fill: #2F2924; --shadow: none;
   --danger: #FC8181; --danger-bg: #3B1A1A; --success: #68D391; --success-bg: #1A2E1A;
   --overlay: rgba(0,0,0,0.55); color-scheme: dark;
 }
@@ -40,6 +40,8 @@ button{font-family:inherit;-webkit-tap-highlight-color:transparent}
 button:focus-visible,a:focus-visible,[role=button]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .hscroll{scrollbar-width:none}.hscroll::-webkit-scrollbar{display:none}
 .plan-cell:hover{box-shadow:inset 0 0 0 2px var(--accent)}
+.menu-item:hover,.menu-item:focus-visible{background:var(--fill)!important;outline:none}
+.quiet-row:hover{background:var(--fill)}
 .plan-cell.drop{box-shadow:inset 0 0 0 2px var(--accent);background:var(--accent-bg)!important}
 .hit{position:relative}.hit::after{content:'';position:absolute;inset:-9px}
 .plan-add{opacity:.35;transition:opacity .15s}.plan-cell:hover .plan-add{opacity:1}
@@ -80,7 +82,7 @@ const {useState,useEffect,useCallback,useMemo,useRef,createContext,useContext} =
 // ======================== CONFIG ========================
 const SUPABASE_URL = 'https://wvedhcuebfdfkhfvphlb.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_bkeGnvruQEz3MsVDZiJ03g_bhXXDjgC';
-const APP_VERSION = '1.19.0';
+const APP_VERSION = '1.20.0';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, storageKey: 'kitchen-auth' }
 });
@@ -224,41 +226,41 @@ const S = {
   tabBarDesktop: { position:'static',flexDirection:'column',width:'var(--sidebar-w)',minWidth:'var(--sidebar-w)',borderTop:'none',
     padding:'12px 0',gap:2,background:'var(--surface)',flexShrink:0 },
   tabBtn: { flex:1,display:'flex',flexDirection:'column',alignItems:'center',gap:2,padding:'8px 4px 6px',background:'none',border:'none',cursor:'pointer',
-    color:'var(--text-muted)',fontSize:'.65rem',fontFamily:'DM Sans,system-ui',fontWeight:500,letterSpacing:'.02em',textTransform:'uppercase',transition:'color .15s' },
-  tabBtnDesktop: { flex:'none',flexDirection:'row',justifyContent:'flex-start',gap:10,padding:'10px 20px',fontSize:'.8rem',borderRadius:0,letterSpacing:'.01em' },
+    color:'var(--text-muted)',fontSize:'.7rem',fontFamily:'DM Sans,system-ui',fontWeight:500,transition:'color .15s' },
+  tabBtnDesktop: { flex:'none',flexDirection:'row',justifyContent:'flex-start',gap:12,padding:'10px 14px',margin:'0 10px',fontSize:'.9rem',borderRadius:10 },
   tabActive: { color:'var(--accent)' },
   tabActiveDesktop: { color:'var(--accent)',background:'var(--accent-bg)' },
   content: { flex:1,overflowY:'auto',minHeight:0,paddingBottom:'calc(68px + env(safe-area-inset-bottom,0px))',paddingTop:8,WebkitOverflowScrolling:'touch' },
   contentDesktop: { paddingBottom:24,paddingTop:16,paddingLeft:32,paddingRight:32 },
-  pageHead: { display:'flex',alignItems:'center',justifyContent:'space-between',gap:12,marginBottom:18 },
-  card: { background:'var(--surface)',borderRadius:14,border:'1px solid var(--border)',padding:'14px 16px',marginBottom:10 },
+  pageHead: { display:'flex',alignItems:'center',justifyContent:'space-between',gap:12,marginBottom:20 },
+  card: { background:'var(--surface)',borderRadius:16,border:'none',boxShadow:'var(--shadow)',padding:'14px 16px',marginBottom:10 },
   btn: { display:'inline-flex',alignItems:'center',justifyContent:'center',gap:6,padding:'10px 18px',borderRadius:10,border:'none',cursor:'pointer',
     fontFamily:'DM Sans,system-ui',fontSize:'.875rem',fontWeight:600,transition:'background .15s,opacity .15s',whiteSpace:'nowrap' },
   btnPrimary: { background:'var(--accent)',color:'var(--accent-text)' },
-  btnSecondary: { background:'var(--accent-bg)',color:'var(--accent)' },
-  btnDanger: { background:'var(--danger-bg)',color:'var(--danger)' },
+  btnSecondary: { background:'var(--fill)',color:'var(--text)' },
+  btnDanger: { background:'var(--fill)',color:'var(--danger)' },
   btnSm: { padding:'6px 12px',fontSize:'.8rem' },
   btnGhost: { background:'none',color:'var(--text-muted)',border:'none',cursor:'pointer',padding:'6px 10px',fontFamily:'DM Sans,system-ui',fontSize:'.85rem',fontWeight:500 },
   overlayBackdrop: { position:'fixed',inset:0,background:'var(--overlay)',zIndex:100,display:'flex',alignItems:'flex-end',justifyContent:'center',animation:'fadeIn .15s ease' },
   overlayPanel: { background:'var(--surface)',borderRadius:'16px 16px 0 0',width:'100%',maxWidth:520,maxHeight:'88vh',overflowY:'auto',
     padding:20,paddingBottom:'calc(20px + env(safe-area-inset-bottom,0px))',animation:'slideUp .2s ease' },
   overlayHead: { display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:18 },
-  overlayClose: { width:32,height:32,borderRadius:'50%',border:'none',cursor:'pointer',background:'var(--border)',color:'var(--text-muted)',fontSize:'1.1rem',
+  overlayClose: { width:32,height:32,borderRadius:'50%',border:'none',cursor:'pointer',background:'var(--fill)',color:'var(--text-muted)',fontSize:'1.1rem',
     display:'flex',alignItems:'center',justifyContent:'center' },
   badge: { display:'inline-flex',alignItems:'center',gap:4,padding:'3px 8px',borderRadius:20,fontSize:'.72rem',fontWeight:600,letterSpacing:'.02em' },
   field: { marginBottom:14 },
   label: { display:'block',fontSize:'.78rem',fontWeight:600,color:'var(--text-muted)',marginBottom:4,letterSpacing:'.03em' },
   fieldRow: { display:'flex',gap:10 },
-  sectionTitle: { fontSize:'.75rem',fontWeight:700,textTransform:'uppercase',letterSpacing:'.06em',color:'var(--text-muted)',margin:'18px 0 8px' },
+  sectionTitle: { fontSize:'1rem',fontWeight:600,color:'var(--text)',margin:'22px 0 8px' },
   weekNav: { display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,marginBottom:16 },
-  weekBtn: { background:'var(--accent-bg)',color:'var(--accent)',border:'none',cursor:'pointer',width:40,height:40,borderRadius:'50%',fontSize:'1rem',
+  weekBtn: { background:'var(--fill)',color:'var(--text)',border:'none',cursor:'pointer',width:40,height:40,borderRadius:'50%',fontSize:'1rem',
     display:'flex',alignItems:'center',justifyContent:'center' },
-  dayName: { fontWeight:700,fontSize:'.78rem',textTransform:'uppercase',letterSpacing:'.06em',color:'var(--text-muted)',marginBottom:6 },
+  dayName: { fontWeight:700,fontSize:'.78rem',color:'var(--text-muted)',marginBottom:6 },
   mealCell: { flex:1,minWidth:0,padding:'10px 12px',background:'var(--surface)',border:'1px solid var(--border)',borderRadius:10,cursor:'pointer',transition:'border-color .15s' },
   mealCellHover: { borderColor:'var(--accent)' },
   itemRow: { display:'flex',alignItems:'center',gap:12,padding:'12px 0',borderBottom:'1px solid var(--border)' },
-  itemName: { fontWeight:500,fontSize:'.9rem' },
-  itemMeta: { fontSize:'.78rem',color:'var(--text-muted)',marginTop:2 },
+  itemName: { fontWeight:500,fontSize:'.95rem' },
+  itemMeta: { fontSize:'.8rem',color:'var(--text-muted)',marginTop:2 },
   checkRow: { display:'flex',alignItems:'center',gap:12,padding:'12px 0',borderBottom:'1px solid var(--border)' },
   checkbox: { width:24,height:24,borderRadius:6,border:'2px solid var(--border)',flexShrink:0,cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',
     transition:'all .15s',background:'none' },
@@ -266,15 +268,15 @@ const S = {
   empty: { textAlign:'center',padding:'48px 16px',color:'var(--text-muted)' },
   emptyIcon: { fontSize:'2.5rem',marginBottom:12,opacity:.4 },
   ingRow: { display:'flex',gap:6,alignItems:'center',marginBottom:6 },
-  removeBtn: { width:28,height:28,borderRadius:'50%',border:'none',background:'var(--danger-bg)',color:'var(--danger)',cursor:'pointer',fontSize:'1rem',flexShrink:0,
+  removeBtn: { width:28,height:28,borderRadius:'50%',border:'none',background:'var(--fill)',color:'var(--text-muted)',cursor:'pointer',fontSize:'1rem',flexShrink:0,
     display:'flex',alignItems:'center',justifyContent:'center' },
   syncDot: { width:8,height:8,borderRadius:'50%',flexShrink:0 },
-  iconBtn: { width:38,height:38,borderRadius:12,border:'1px solid var(--border)',background:'var(--surface)',color:'var(--text-muted)',cursor:'pointer',
+  iconBtn: { width:38,height:38,borderRadius:'50%',border:'none',background:'var(--fill)',color:'var(--text)',cursor:'pointer',
     display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0 },
-  chip: { display:'inline-flex',alignItems:'center',gap:4,padding:'6px 12px',borderRadius:999,border:'1px solid var(--border)',background:'var(--surface)',
+  chip: { display:'inline-flex',alignItems:'center',gap:4,padding:'7px 13px',borderRadius:999,border:'1px solid transparent',background:'var(--fill)',
     color:'var(--text)',fontSize:'.8rem',fontWeight:500,cursor:'pointer',whiteSpace:'nowrap',fontFamily:'inherit' },
   chipOn: { background:'var(--text)',color:'var(--bg)',borderColor:'var(--text)' },
-  tag: { display:'inline-flex',alignItems:'center',padding:'2px 8px',borderRadius:999,background:'var(--border)',color:'var(--text-muted)',fontSize:'.72rem',fontWeight:600 },
+  tag: { display:'inline-flex',alignItems:'center',padding:'2px 8px',borderRadius:999,background:'var(--fill)',color:'var(--text-muted)',fontSize:'.72rem',fontWeight:600 },
   header: { display:'flex',alignItems:'center',justifyContent:'space-between',padding:'12px 0 8px',
     paddingTop:'max(12px, env(safe-area-inset-top, 0px))' },
   headerDesktop: { paddingLeft:20,paddingRight:20 },
@@ -283,9 +285,9 @@ const S = {
   cardGrid: { display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(280px,1fr))',gap:10 },
   // Desktop plan table
   planTable: { display:'grid',gridTemplateColumns:'80px repeat(7,1fr)',gap:1,background:'var(--border)',borderRadius:14,overflow:'hidden',marginBottom:16 },
-  planHeader: { background:'var(--surface)',padding:'10px 8px',fontWeight:700,fontSize:'.72rem',textTransform:'uppercase',letterSpacing:'.05em',color:'var(--text-muted)',textAlign:'center' },
+  planHeader: { background:'var(--surface)',padding:'12px 8px',fontWeight:500,fontSize:'.82rem',color:'var(--text-muted)',textAlign:'center' },
   planMealLabel: { background:'var(--surface)',padding:'12px 8px',fontWeight:600,fontSize:'.78rem',color:'var(--text-muted)',display:'flex',alignItems:'center',justifyContent:'center' },
-  planTableCell: { background:'var(--surface)',padding:'10px 8px',cursor:'pointer',minHeight:56,display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',minWidth:0,textAlign:'center',transition:'background .15s' },
+  planTableCell: { background:'var(--surface)',padding:'12px 8px',cursor:'pointer',minHeight:68,display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',minWidth:0,textAlign:'center',transition:'background .15s' },
 };
 
 // ======================== SVG ICONS ========================
@@ -302,6 +304,8 @@ const Icon = {
 };
 const svgI = (children, size = 18) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{flexShrink:0}}>{children}</svg>;
 Object.assign(Icon, {
+  more: svgI(<><circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none"/></>),
+  chevD: svgI(<path d="m6 9 6 6 6-6"/>, 16),
   bookSm: svgI(<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/>, 15),
   download: svgI(<><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></>, 16),
   grip: svgI(<><circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/></>),
@@ -405,9 +409,9 @@ function RecipeThumb({ recipe, size = 44, radius = 10 }) {
   const col = MAIN_COLORS[recipeMain(recipe)] || MAIN_COLORS.Other;
   if (recipe.image && !bad) return <img src={recipe.image} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setBad(true)}
     style={{ width:size, height:size, objectFit:'cover', borderRadius:radius, flexShrink:0, background:'var(--border)', display:'block' }} />;
-  const initials = (recipe.name || '?').trim().split(/\s+/).filter(w => /^[\p{L}\d]/u.test(w)).slice(0, 2).map(w => w[0]).join('').toUpperCase();
-  return <div aria-hidden="true" style={{ width:size, height:size, borderRadius:radius, flexShrink:0, display:'flex', alignItems:'center', justifyContent:'center',
-    background: col + '24', color: col, fontWeight:600, fontSize: Math.round(size * .36), fontFamily:'Lora,Georgia,serif', letterSpacing:'.02em' }}>{initials}</div>;
+  const g = Math.round(size * .46);
+  return <div aria-hidden="true" style={{ width:size, height:size, borderRadius:radius, flexShrink:0, display:'flex', alignItems:'center', justifyContent:'center', background: col + '22', color: col }}>
+    <svg width={g} height={g} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M3 11h18a9 9 0 0 1-18 0Z"/><path d="M8 7c0-1.5 1-2 1-3.5M12 7c0-1.5 1-2 1-3.5M16 7c0-1.5 1-2 1-3.5"/></svg></div>;
 }
 function recipeMeta(r) {
   const mins = recipeMins(r);
@@ -422,12 +426,12 @@ function PageHead({ title, sub, children }) {
   return (
     <div style={S.pageHead}>
       <div style={{flex:1,minWidth:0}}>
-        <h1 style={{fontSize:'1.6rem',letterSpacing:'-.02em',lineHeight:1.15}}>{title}</h1>
+        <h1 style={{fontSize:'1.75rem',letterSpacing:'-.02em',lineHeight:1.15}}>{title}</h1>
         {sub && <div style={{fontSize:'.82rem',color:'var(--text-muted)',marginTop:2}}>{sub}</div>}
       </div>
       <div style={{display:'flex',gap:6,alignItems:'center',flexShrink:0}}>
         {children}
-        {!isDesktop && <button aria-label={'Settings' + (dot ? ` (${sync})` : '')} onClick={openSettings} style={{...S.iconBtn,position:'relative'}}>
+        {!isDesktop && <button aria-label={'Settings' + (dot ? ` (${sync})` : '')} onClick={openSettings} style={{...S.iconBtn,position:'relative',background:'none',color:'var(--text-muted)'}}>
           {Icon.settings}
           {dot && <span style={{position:'absolute',top:5,right:5,width:8,height:8,borderRadius:'50%',background:dot,border:'2px solid var(--bg)'}} />}
         </button>}
@@ -1343,7 +1347,7 @@ function Overlay({open, onClose, title, wide, children}) {
 function EmptyState({icon, title, msg, action, onAction}) {
   return (
     <div style={S.empty}>
-      <div style={{width:64,height:64,borderRadius:20,background:'var(--accent-bg)',color:'var(--accent)',display:'flex',alignItems:'center',justifyContent:'center',margin:'0 auto 14px'}}>{icon}</div>
+      <div style={{width:64,height:64,borderRadius:'50%',background:'var(--fill)',color:'var(--text-muted)',display:'flex',alignItems:'center',justifyContent:'center',margin:'0 auto 14px'}}>{icon}</div>
       <div style={{fontFamily:'Lora,Georgia,serif',fontWeight:600,fontSize:'1.1rem',color:'var(--text)',marginBottom:6}}>{title}</div>
       <div style={{fontSize:'.85rem',lineHeight:1.5,marginBottom:16}}>{msg}</div>
       {action && <button style={{...S.btn,...S.btnPrimary}} onClick={onAction}>{Icon.plus} {action}</button>}
@@ -1364,6 +1368,33 @@ function SyncIndicator({status}) {
   );
 }
 
+// A "⋯" button with a short menu of less-used actions
+function Menu({ items, label = 'More', align = 'right', button, up }) {
+  const [open, setOpen] = useState(false), ref = useRef(null);
+  useEffect(() => {
+    if (!open) return;
+    const off = e => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    const esc = e => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); } };
+    document.addEventListener('pointerdown', off); document.addEventListener('keydown', esc, true);
+    return () => { document.removeEventListener('pointerdown', off); document.removeEventListener('keydown', esc, true); };
+  }, [open]);
+  const shown = items.filter(Boolean);
+  if (!shown.length) return null;
+  return (<div ref={ref} style={{position:'relative',flexShrink:0}}>
+    {button ? button(() => setOpen(o => !o), open)
+      : <button aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(o => !o)} style={S.iconBtn}>{Icon.more}</button>}
+    {open && <div role="menu" style={{position:'absolute',[up ? 'bottom' : 'top']:'calc(100% + 6px)',[align]:0,zIndex:60,minWidth:200,background:'var(--surface)',borderRadius:14,padding:6,
+      boxShadow:'0 8px 30px rgba(0,0,0,.18)',border:'1px solid var(--border)',animation:'fadeIn .12s ease'}}>
+      {shown.map(it => it.divider ? <div key={it.key || 'd'} style={{height:1,background:'var(--border)',margin:'4px 6px'}} /> :
+        <button key={it.label} role="menuitem" className="menu-item" disabled={it.disabled} onClick={() => { setOpen(false); it.onClick(); }}
+          style={{display:'flex',alignItems:'center',gap:10,width:'100%',padding:'10px 12px',border:'none',borderRadius:9,background:'none',cursor:'pointer',textAlign:'left',
+            fontSize:'.9rem',fontWeight:500,color: it.danger ? 'var(--danger)' : 'var(--text)',opacity: it.disabled ? .45 : 1}}>
+          {it.icon && <span style={{display:'flex',color: it.danger ? 'var(--danger)' : 'var(--text-muted)'}}>{it.icon}</span>}
+          <span style={{flex:1}}>{it.label}</span>{it.hint && <span style={{fontSize:'.75rem',color:'var(--text-muted)'}}>{it.hint}</span>}
+        </button>)}
+    </div>}
+  </div>);
+}
 function Btn({primary,secondary,danger,sm,ghost,style:sx,...props}) {
   const s = {...S.btn, ...(primary&&S.btnPrimary), ...(secondary&&S.btnSecondary), ...(danger&&S.btnDanger), ...(sm&&S.btnSm), ...(ghost&&{...S.btnGhost,padding:'6px 10px'}), ...sx};
   return <button style={s} {...props} />;
@@ -1844,7 +1875,7 @@ function ShopFromPlan({ plan, weekKey, recipeMap, inventory, shopping, settings,
       id: genId(), name: r.name, qty: r.qty, category: pantry.get(r.key)?.category || guessCategory(r.name),
       checked: false, fromRecipe: r.from.join(', '), planWeek: weekKey, addedAt: new Date().toISOString() })), skip, [...picked]);
   }
-  const sectionHead = { fontSize:'.72rem', fontWeight:700, textTransform:'uppercase', letterSpacing:'.06em', color:'var(--text-muted)', margin:'4px 0 6px' };
+  const sectionHead = { fontSize:'.9rem', fontWeight:600, color:'var(--text-muted)', margin:'4px 0 6px' };
   if (!meals.length) return <p style={{color:'var(--text-muted)'}}>No recipes or snacks planned this week yet.</p>;
   return (<div>
     <div style={sectionHead}>Meals</div>
@@ -2255,10 +2286,8 @@ function PlanTab({data, update, isDesktop, cook}) {
     const showFill = future && fillable.length > 0 && recipes.length > 1, showUndo = future && undo && undo.weekKey === weekKey;
     const showList = future && (Object.values(cells).some(v => cellRecipeIds(v).some(id => recipeMap[id])) || (plan.snacks || []).length > 0);
     const showHist = meals.past.length > 0;
-    if (!showFill && !showUndo && !showList && !flash && !showHist) return null;
+    if (!showUndo && !showList && !flash) return null;
     return (<div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center',marginBottom:16}}>
-      {showHist && <Btn secondary sm onClick={()=>setHistOpen(true)}>{Icon.clock} Meal history</Btn>}
-      {showFill && <Btn secondary sm onClick={fillDinners}>{Icon.sparkles} Fill {fillable.length} empty dinner{fillable.length>1?'s':''}</Btn>}
       {showList && <Btn secondary sm onClick={()=>setShowShop(true)}>{Icon.cart} Shop for {weekOffset === 1 ? 'next week' : 'this week'}</Btn>}
       {flash && <div role="status" style={{...S.badge,background:'var(--success-bg)',color:'var(--success)',padding:'6px 10px'}}>{Icon.check2} {flash}</div>}
       {showUndo && <div style={{...S.badge,background:'var(--surface)',border:'1px solid var(--border)',color:'var(--text)',padding:'4px 4px 4px 10px',gap:8,fontWeight:500}}>
@@ -2266,6 +2295,27 @@ function PlanTab({data, update, isDesktop, cook}) {
         <button style={{...chipBtn,fontSize:'.78rem'}} onClick={undoFill}>Undo</button></div>}
       {showUndo && undo.skipped?.length > 0 && <div style={{fontSize:'.78rem',color:'var(--text-muted)',width:'100%'}}>
         Left {undo.skipped.map(x => DAY_FULL[DAYS.indexOf(x.day)] + (x.what ? ` (${x.what})` : '')).join(', ')} free, as you've got plans.</div>}
+    </div>);
+  }
+
+  function PlanMenu() {
+    const future = weekOffset >= 0;
+    return <Menu label="More plan options" items={[
+      future && fillable.length > 0 && recipes.length > 1 && { label: `Fill ${fillable.length} empty dinner${fillable.length > 1 ? 's' : ''}`, icon: Icon.sparkles, onClick: fillDinners },
+      meals.past.length > 0 && { label: 'Meal history', icon: Icon.clock, onClick: () => setHistOpen(true) },
+      { divider: true, key: 'd1' },
+      { label: 'Add snacks', icon: Icon.cart, onClick: () => setSnackOpen(true) },
+      { label: mealPrep ? 'Change meal prep' : 'Set meal prep', icon: Icon.box, onClick: openMealPrep },
+      { label: 'Add a meal idea', icon: Icon.bulb, onClick: () => setIdeaAdd(true) },
+    ]} />;
+  }
+  // Empty extras shrink to one quiet line instead of three empty boxes
+  function ExtrasLine() {
+    const mpEmpty = !(mealPrep && recipeMap[mealPrep.recipeId]);
+    const bits = [!snacks.length && ['Snacks', Icon.plusSm, () => setSnackOpen(true)], mpEmpty && ['Meal prep', Icon.plusSm, openMealPrep], !ideas.length && ['Meal idea', Icon.plusSm, () => setIdeaAdd(true)]].filter(Boolean);
+    if (!bits.length) return null;
+    return (<div style={{display:'flex',gap:8,flexWrap:'wrap',marginTop:18}}>
+      {bits.map(([t, ic, fn]) => <button key={t} onClick={fn} style={{...S.chip,color:'var(--text-muted)',gap:5}}>{ic} {t}</button>)}
     </div>);
   }
 
@@ -2294,6 +2344,7 @@ function PlanTab({data, update, isDesktop, cook}) {
   }
   const snackName = s => s.recipeId ? (recipeMap[s.recipeId]?.name || 'Deleted recipe') : s.name;
   function SnacksSection() {
+    if (!snacks.length) return null;
     return (
       <div style={{marginTop:20}}>
         <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:10}}>
@@ -2305,7 +2356,7 @@ function PlanTab({data, update, isDesktop, cook}) {
             {snacks.map((s, k) => { const r = s.recipeId && recipeMap[s.recipeId]; return (
               <div key={s.id} style={{display:'flex',alignItems:'center',gap:10,padding:'8px 0',borderTop:k ? '1px solid var(--border)' : 'none'}}>
                 {r ? <RecipeThumb recipe={r} size={32} radius={8} />
-                  : <span style={{width:32,height:32,borderRadius:8,background:'var(--accent-bg)',color:'var(--accent)',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>{Icon.cart}</span>}
+                  : <span style={{width:32,height:32,borderRadius:8,background:'var(--fill)',color:'var(--text-muted)',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>{Icon.cart}</span>}
                 <div style={{flex:1,minWidth:0}}>
                   <div style={S.itemName}>{snackName(s)}</div>
                   <div style={S.itemMeta}>{r ? 'Recipe' : 'To buy'}</div>
@@ -2389,6 +2440,7 @@ function PlanTab({data, update, isDesktop, cook}) {
     setIdeaPlan(null);
   }
   function IdeasSection() {
+    if (!ideas.length) return null;
     return (
       <div style={{marginTop:20}}>
         <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:10}}>
@@ -2401,7 +2453,7 @@ function PlanTab({data, update, isDesktop, cook}) {
               <div key={i.id} style={{display:'flex',alignItems:'center',gap:10,padding:'8px 0',borderTop:k ? '1px solid var(--border)' : 'none'}}>
                 <button style={{...rowTextBtn,display:'flex',alignItems:'center',gap:10}} aria-label={`Edit idea ${ideaName(i)}`} onClick={() => setIdeaEdit(i.id)}>
                   {r ? <RecipeThumb recipe={r} size={32} radius={8} />
-                    : <span style={{width:32,height:32,borderRadius:8,background:'var(--warning-bg)',color:'var(--warning)',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>{Icon.bulb}</span>}
+                    : <span style={{width:32,height:32,borderRadius:8,background:'var(--fill)',color:'var(--text-muted)',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>{Icon.bulb}</span>}
                   <span style={{minWidth:0}}>
                     <span style={{...S.itemName,display:'block'}}>{ideaName(i)}</span>
                     {(() => { const lh = lastHad(ideaKey(i)); const bits = [lh ? `Had ${hadAgo(lh)}` : 'Not had yet', i.note].filter(Boolean);
@@ -2463,10 +2515,10 @@ function PlanTab({data, update, isDesktop, cook}) {
       {days.length === 0 && <p style={{color:'var(--text-muted)'}}>This week has passed. Go to another week on the plan first.</p>}
       {days.map(d => (
         <div key={d.day} style={{display:'flex',gap:8,alignItems:'center',marginBottom:8}}>
-          <div style={{width:44,flexShrink:0,fontSize:'.75rem',fontWeight:700,textTransform:'uppercase',color:d.isToday?'var(--accent)':'var(--text-muted)'}}>{d.day} {d.date.getDate()}</div>
+          <div style={{width:44,flexShrink:0,fontSize:'.75rem',fontWeight:700,color:d.isToday?'var(--accent)':'var(--text-muted)'}}>{d.day} {d.date.getDate()}</div>
           {MEALS.map(meal => { const labels = cellLabels(cells[`${d.day}-${meal}`], recipeMap, false); return (
             <button key={meal} style={btn(labels.length > 0)} aria-label={`${DAY_FULL[d.di]} ${meal.toLowerCase()}`} onClick={() => planIdea(i, d.day, meal)}>
-              <div style={{fontSize:'.64rem',fontWeight:600,textTransform:'uppercase',letterSpacing:'.05em',color:'var(--text-muted)'}}>{meal}</div>
+              <div style={{fontSize:'.64rem',fontWeight:600,color:'var(--text-muted)'}}>{meal}</div>
               <div style={{fontSize:'.82rem',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',color:labels.length ? 'var(--text)' : 'var(--accent)',fontWeight:labels.length ? 400 : 600}}>{labels.length ? labels.join(' + ') : 'Free'}</div>
             </button>
           ); })}
@@ -2514,6 +2566,7 @@ function PlanTab({data, update, isDesktop, cook}) {
   // Shared meal prep section (used in both mobile and desktop)
   function MealPrepSection() {
     const mpRecipe = mealPrep ? recipeMap[mealPrep.recipeId] : null;
+    if (!mpRecipe) return null;
     return (
       <div style={{marginTop:20}}>
         <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:10}}>
@@ -2546,7 +2599,7 @@ function PlanTab({data, update, isDesktop, cook}) {
 
         {showHistory && mealPrepHistory.length > 0 && (
           <div style={{marginTop:10}}>
-            <div style={{fontSize:'.72rem',fontWeight:700,textTransform:'uppercase',letterSpacing:'.06em',color:'var(--text-muted)',marginBottom:6}}>Last 12 weeks</div>
+            <div style={{fontSize:'.9rem', fontWeight:600, color:'var(--text-muted)',marginBottom:6}}>Last 12 weeks</div>
             {mealPrepHistory.map((h,i) => (
               <div key={i} style={{...S.itemRow,cursor:'pointer'}} onClick={()=>reuseMealPrep(h)}>
                 <RecipeThumb recipe={recipeMap[h.recipeId]||{name:h.recipeName}} size={36} radius={8} />
@@ -2572,10 +2625,10 @@ function PlanTab({data, update, isDesktop, cook}) {
     const pick = (new Date().getHours() < 14 && lunch.length) ? ['Lunch today', lunch] : dinner.length ? ['Tonight', dinner] : null;
     if (!pick) return null;
     const [label, rs] = pick, r = rs[0];
-    return (<div style={{...S.card,display:'flex',alignItems:'center',gap:12,marginBottom:16,background:'var(--accent-bg)',borderColor:'transparent',padding:'12px 14px'}}>
-      <RecipeThumb recipe={r} size={48} />
+    return (<div style={{...S.card,display:'flex',alignItems:'center',gap:12,marginBottom:16,padding:'12px 14px'}}>
+      <RecipeThumb recipe={r} size={48} radius={12} />
       <div style={{flex:1,minWidth:0}}>
-        <div style={{fontSize:'.72rem',fontWeight:700,textTransform:'uppercase',letterSpacing:'.06em',color:'var(--accent)'}}>{label}</div>
+        <div style={{fontSize:'.78rem',fontWeight:600,color:'var(--accent)'}}>{label}</div>
         <div style={{...S.itemName,fontSize:'1rem',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{r.name}</div>
         {rs.length > 1 && <div style={{...S.itemMeta,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>with {rs.slice(1).map(x => x.name).join(' and ')}</div>}
       </div>
@@ -2629,7 +2682,7 @@ function PlanTab({data, update, isDesktop, cook}) {
             return (<button key={m} disabled={here} onClick={() => doMove(moving, wk, k)} aria-label={`${here ? 'Currently ' : 'Move to '}${DAY_FULL[di]} ${m.toLowerCase()}${lab ? ` (swap with ${lab})` : ''}`}
               style={{textAlign:'left',padding:'8px 10px',borderRadius:10,minHeight:48,cursor:here?'default':'pointer',fontFamily:'inherit',color:'var(--text)',minWidth:0,
                 border: here ? '2px solid var(--accent)' : v !== undefined ? '1px solid var(--border)' : '1px dashed var(--border)', background: here ? 'var(--accent-bg)' : v !== undefined ? 'var(--surface)' : 'transparent'}}>
-              <div style={{fontSize:'.62rem',fontWeight:600,textTransform:'uppercase',letterSpacing:'.05em',color:'var(--text-muted)'}}>{m}{here ? ' · now' : ''}</div>
+              <div style={{fontSize:'.62rem',fontWeight:600,color:'var(--text-muted)'}}>{m}{here ? ' · now' : ''}</div>
               <div style={{fontSize:'.8rem',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',color:lab?'var(--text)':'var(--text-muted)'}}>{lab || 'Empty'}</div>
             </button>); })}
         </React.Fragment>))}
@@ -2802,7 +2855,7 @@ function PlanTab({data, update, isDesktop, cook}) {
 
         {recentMealPrepRecipes.length > 0 && !mealPrepSearch && (
           <div style={{marginBottom:14}}>
-            <div style={{fontSize:'.72rem',fontWeight:700,textTransform:'uppercase',letterSpacing:'.06em',color:'var(--text-muted)',marginBottom:6}}>Recent meal preps</div>
+            <div style={{fontSize:'.9rem', fontWeight:600, color:'var(--text-muted)',marginBottom:6}}>Recent meal preps</div>
             {recentMealPrepRecipes.map(h => (
               <div key={h.recipeId} style={{...S.itemRow,cursor:'pointer'}} onClick={()=>pickMealPrepRecipe(h.recipeId)}>
                 <RecipeThumb recipe={recipeMap[h.recipeId]||{name:h.recipeName}} size={36} radius={8} />
@@ -2892,7 +2945,7 @@ function PlanTab({data, update, isDesktop, cook}) {
   if (isDesktop) {
     return (
       <div>
-        <PageHead title="Meal plan" />
+        <PageHead title="Meal plan">{PlanMenu()}</PageHead>
         {WeekNav()}
         {TodayCard()}
         {PlanActions()}
@@ -2901,7 +2954,7 @@ function PlanTab({data, update, isDesktop, cook}) {
           <div style={S.planHeader}></div>
           {dayInfo.map(d => (
             <div key={d.day} style={{...S.planHeader, ...(d.isToday && {color:'var(--accent)',boxShadow:'inset 0 -2px 0 var(--accent)'})}}>
-              {d.day} <span style={{fontWeight:600,fontSize:'.9rem',letterSpacing:0,marginLeft:3,color:d.isToday?'var(--accent)':d.isPast?'var(--text-muted)':'var(--text)'}}>{d.date.getDate()}</span>
+              {d.day} <span style={{fontWeight:600,fontSize:'.95rem',marginLeft:3,color:d.isToday?'var(--accent)':d.isPast?'var(--text-muted)':'var(--text)'}}>{d.date.getDate()}</span>
             </div>
           ))}
           {MEALS.map(meal => (
@@ -2935,6 +2988,7 @@ function PlanTab({data, update, isDesktop, cook}) {
         {SnacksSection()}
         {MealPrepSection()}
         {IdeasSection()}
+        {ExtrasLine()}
 
         <Overlay open={ideaAdd} onClose={()=>{setIdeaAdd(false);setIdeaSearch('')}} title="Add a meal idea">{ideaAdd && IdeaAddContent()}</Overlay>
         <Overlay open={histOpen} onClose={()=>{setHistOpen(false);setHistSearch('');setHistOpenKey(null)}} title="Meal history">{histOpen && MealHistoryContent()}</Overlay>
@@ -2962,40 +3016,49 @@ function PlanTab({data, update, isDesktop, cook}) {
   // Mobile: one compact row per day
   return (
     <div>
-      <PageHead title="Meal plan" />
+      <PageHead title="Meal plan">{PlanMenu()}</PageHead>
       {WeekNav()}
       {TodayCard()}
       {PlanActions()}
 
-      {dayInfo.map(d => (
-        <div key={d.day} data-day={d.day} style={{display:'flex',gap:8,marginBottom:8,opacity:d.isPast?.5:1}}>
-          <div aria-hidden="true" style={{width:44,flexShrink:0,borderRadius:12,display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',
-            background:d.isToday?'var(--accent)':'transparent',color:d.isToday?'var(--accent-text)':'var(--text)'}}>
-            <div style={{fontSize:'.64rem',fontWeight:700,textTransform:'uppercase',letterSpacing:'.06em',opacity:d.isToday?.9:.55}}>{d.day}</div>
-            <div style={{fontSize:'1.15rem',fontWeight:600,lineHeight:1.15}}>{d.date.getDate()}</div>
+      <div style={{...S.card,padding:'0 14px'}}>
+      {dayInfo.map((d, k) => {
+        const din = slot(d.day, 'Dinner'), lun = slot(d.day, 'Lunch'), dc = cal[d.di];
+        const hasCal = !d.isPast && (dc.evening.length + dc.allDay.length) > 0;
+        const lineText = (sl, big) => (<span style={{display:'flex',alignItems:'center',gap:6,minWidth:0,color: sl.muted ? 'var(--text-muted)' : 'var(--text)'}}>
+          {sl.icon && <span style={{display:'flex',color:'var(--text-muted)'}}>{sl.icon}</span>}
+          <span style={{overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',fontSize: big ? '.98rem' : '.86rem',fontWeight: big && sl.recipe ? 500 : 400}}>{sl.text}{sl.extra?.length ? ` + ${sl.extra.join(', ')}` : ''}</span>
+          {sl.tag && <span style={{flexShrink:0,fontSize:'.75rem',color:'var(--text-muted)'}}>{sl.tag === 'Leftovers' ? 'leftovers' : sl.tag}</span>}
+        </span>);
+        const rowBtn = { display:'flex',alignItems:'center',width:'100%',minWidth:0,background:'none',border:'none',padding:0,cursor:'pointer',textAlign:'left',fontFamily:'inherit' };
+        return (
+        <div key={d.day} data-day={d.day} style={{display:'flex',gap:14,padding:'12px 0',borderTop:k ? '1px solid var(--border)' : 'none',opacity:d.isPast?.5:1}}>
+          <div aria-hidden="true" style={{width:34,flexShrink:0,textAlign:'center'}}>
+            <div style={{fontSize:'.72rem',fontWeight:500,color: d.isToday ? 'var(--accent)' : 'var(--text-muted)'}}>{d.day}</div>
+            <div style={{fontSize:'1.05rem',fontWeight:600,lineHeight:'28px',width:28,height:28,margin:'1px auto 0',borderRadius:'50%',
+              background:d.isToday?'var(--accent)':'transparent',color:d.isToday?'var(--accent-text)':'var(--text)'}}>{d.date.getDate()}</div>
           </div>
-          {MEALS.map(meal => {
-            const sl = slot(d.day, meal), hasCal = !d.isPast && (cal[d.di].evening.length + cal[d.di].allDay.length) > 0;
-            return (
-              <button key={meal} onClick={()=>openPicker(d.day,meal)} aria-label={`${DAY_FULL[d.di]} ${meal.toLowerCase()}: ${sl ? sl.all : 'empty'}${hasCal && meal === 'Dinner' ? '. ' + [...cal[d.di].evening, ...cal[d.di].allDay].map(calText).join(', ') : ''}`}
-                style={{flex:1,minWidth:0,textAlign:'left',padding:'10px 12px',borderRadius:12,cursor:'pointer',minHeight:60,color:'var(--text)',
-                  border: sl ? '1px solid var(--border)' : '1px dashed var(--border)', background: sl ? 'var(--surface)' : 'transparent'}}>
-                <div style={{fontSize:'.64rem',fontWeight:600,textTransform:'uppercase',letterSpacing:'.05em',color:'var(--text-muted)',marginBottom:3,whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{meal}{sl?.tag && ` · ${sl.tag}`}</div>
-                {sl ? <div style={{display:'flex',alignItems:'center',gap:5,fontSize:'.86rem',fontWeight:sl.recipe?500:400,color:sl.muted?'var(--text-muted)':'var(--text)',minWidth:0}}>
-                      {sl.icon}<span style={{overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{sl.text}</span></div>
-                  : null}
-                {sl?.extra?.length > 0 && <div style={{fontSize:'.74rem',color:'var(--text-muted)',marginTop:2,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>+ {sl.extra.join(', ')}</div>}
-                {!sl && !(hasCal && meal === 'Dinner') && <div style={{color:'var(--text-muted)',opacity:.55,display:'flex'}}>{Icon.plusSm}</div>}
-                {meal === 'Dinner' && !d.isPast && <CalLine day={cal[d.di]} />}
+          <div style={{flex:1,minWidth:0,display:'flex',flexDirection:'column',justifyContent:'center',gap:4}}>
+            <div style={{display:'flex',alignItems:'center',gap:10,minHeight:28}}>
+              <button onClick={()=>openPicker(d.day,'Dinner')} style={{...rowBtn,flex:1}}
+                aria-label={`${DAY_FULL[d.di]} dinner: ${din ? din.all : 'empty'}${hasCal ? '. ' + [...dc.evening, ...dc.allDay].map(calText).join(', ') : ''}`}>
+                {din ? lineText(din, true) : <span style={{display:'flex',alignItems:'center',gap:6,color:'var(--text-muted)',fontSize:'.9rem'}}>{d.isPast ? '—' : <>{Icon.plusSm} Add dinner</>}</span>}
               </button>
-            );
-          })}
-        </div>
-      ))}
+              {!lun && !d.isPast && <button onClick={()=>openPicker(d.day,'Lunch')} aria-label={`${DAY_FULL[d.di]} lunch: empty`}
+                style={{...S.btnGhost,padding:'4px 0',fontSize:'.78rem',flexShrink:0,opacity:.75}}>+ lunch</button>}
+            </div>
+            {lun && <button onClick={()=>openPicker(d.day,'Lunch')} style={rowBtn} aria-label={`${DAY_FULL[d.di]} lunch: ${lun.all}`}>
+              <span style={{fontSize:'.78rem',color:'var(--text-muted)',marginRight:6,flexShrink:0}}>Lunch</span>{lineText(lun, false)}
+            </button>}
+            {!d.isPast && <CalLine day={dc} />}
+          </div>
+        </div>); })}
+      </div>
 
       {SnacksSection()}
       {MealPrepSection()}
       {IdeasSection()}
+        {ExtrasLine()}
 
       <Overlay open={ideaAdd} onClose={()=>{setIdeaAdd(false);setIdeaSearch('')}} title="Add a meal idea">{ideaAdd && IdeaAddContent()}</Overlay>
       <Overlay open={histOpen} onClose={()=>{setHistOpen(false);setHistSearch('');setHistOpenKey(null)}} title="Meal history">{histOpen && MealHistoryContent()}</Overlay>
@@ -3512,20 +3575,27 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared, nav,
         <textarea style={{minHeight:56}} defaultValue={recipe.notes||''} key={recipe.id+':'+(recipe.notes||'')} placeholder="e.g. Less chilli, double the sauce"
           onBlur={e=>{ const v=e.target.value.trim(); if(v!==(recipe.notes||'')) setRecipeField(recipe.id,'notes',v); }} />
       </div>
-      <div style={{display:'flex',gap:8,marginTop:18,flexWrap:'wrap'}}>
+      <div style={{display:'flex',gap:8,marginTop:18,alignItems:'center'}}>
         <Btn secondary sm onClick={()=>addToList(recipe, f)}>{Icon.cart} Add to list{f !== 1 ? ` (for ${shown})` : ''}</Btn>
-        {recipe.source && <a href={recipe.source} target="_blank" rel="noopener noreferrer" style={{...S.btn,...S.btnSecondary,...S.btnSm,textDecoration:'none'}}>Original {Icon.external}</a>}
-        <Btn secondary sm onClick={()=>openEdit(recipe)}>Edit</Btn>
-        <Btn secondary sm onClick={()=>openDuplicate(recipe)}>{Icon.copySm} Duplicate</Btn>
-        <Btn danger sm onClick={()=>deleteRecipe(recipe.id)}>Delete</Btn>
+        <Btn secondary sm onClick={()=>openEdit(recipe)}>{Icon.pencil} Edit</Btn>
+        <div style={{marginLeft:'auto'}}><Menu label="More options for this recipe" items={[
+          recipe.source && { label: 'Open the original', icon: Icon.external, onClick: () => window.open(recipe.source, '_blank', 'noopener') },
+          { label: 'Duplicate', icon: Icon.copySm, onClick: () => openDuplicate(recipe) },
+          { divider: true, key: 'd' },
+          { label: 'Delete recipe', icon: Icon.xSm, danger: true, onClick: () => deleteRecipe(recipe.id) },
+        ]} up button={(toggle, open) => <button aria-label="More options for this recipe" aria-expanded={open} onClick={toggle} style={{...S.iconBtn,width:34,height:34}}>{Icon.more}</button>} /></div>
       </div>
     </div>);
   }
 
   return (<div>
     <PageHead title="Recipes" sub={recipes.length ? `${recipes.length} recipe${recipes.length!==1?'s':''}` : null}>
-      <Btn secondary sm onClick={()=>setImp({url:''})}>{Icon.link} Import</Btn>
       <Btn primary sm onClick={openAdd} aria-label="Add recipe">{Icon.plus} Add</Btn>
+      <Menu label="More recipe options" items={[
+        { label: 'Import from a link', icon: Icon.link, onClick: () => setImp({url:''}) },
+        recipes.length > 1 && { divider: true, key: 'd' },
+        ...(recipes.length > 1 ? [['name','A–Z'],['oldest','Not had for longest'],['recent','Had most recently'],['often','Had most often']].map(([k, l]) => ({ label: l, icon: sort === k ? Icon.check2 : <span style={{width:18}} />, hint: k === 'name' ? 'Sort' : null, onClick: () => pickSort(k) })) : []),
+      ]} />
     </PageHead>
     {recipes.length>0 && (
       <div style={{position:'relative',marginBottom:10}}>
@@ -3539,17 +3609,7 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared, nav,
         {filterOpts.map(o => <button key={o} aria-pressed={filter===o} style={{...S.chip,...(filter===o&&S.chipOn)}} onClick={()=>setFilter(filter===o?null:o)}>{o}</button>)}
       </div>
     )}
-    {recipes.length > 1 && (
-      <div style={{display:'flex',alignItems:'center',justifyContent:'flex-end',gap:6,margin:'-4px 0 10px'}}>
-        <label htmlFor="recipe-sort" style={{fontSize:'.78rem',color:'var(--text-muted)'}}>Sort</label>
-        <select id="recipe-sort" value={sort} onChange={e => pickSort(e.target.value)} style={{width:'auto',padding:'5px 8px',fontSize:'.8rem'}}>
-          <option value="name">A–Z</option>
-          <option value="oldest">Not had for longest</option>
-          <option value="recent">Had most recently</option>
-          <option value="often">Had most often</option>
-        </select>
-      </div>
-    )}
+    {sort !== 'name' && recipes.length > 1 && <div style={{...S.itemMeta,margin:'-6px 0 10px'}}>Sorted by {([['name','A–Z'],['oldest','Not had for longest'],['recent','Had most recently'],['often','Had most often']].find(x => x[0] === sort) || [])[1]?.toLowerCase()} · <button style={{...S.btnGhost,padding:0,fontSize:'.8rem',color:'var(--accent)'}} onClick={() => pickSort('name')}>A–Z</button></div>}
     {recipes.length===0 ? (
       <EmptyState icon={Icon.book} title="No recipes yet" msg="Add your favourites, or import one from a recipe website." action="Add recipe" onAction={openAdd} />
     ) : filtered.length===0 ? (
@@ -3557,21 +3617,20 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared, nav,
     ) : (
       <div style={isDesktop ? S.cardGrid : {}}>
         {filtered.map(r => {
-          const meta = recipeMeta(r);
           return (
-            <div key={r.id} role="button" tabIndex={0} style={{...S.card,cursor:'pointer',padding:10,display:'flex',alignItems:'center',gap:12,...(isDesktop&&{marginBottom:0})}}
+            <div key={r.id} role="button" tabIndex={0} className="quiet-row" style={{...S.card,cursor:'pointer',padding:10,display:'flex',alignItems:'center',gap:14,...(isDesktop&&{marginBottom:0})}}
               onClick={()=>setView(r.id)} onKeyDown={e=>{ if(e.key==='Enter'){ setView(r.id); } }}>
-              <RecipeThumb recipe={r} size={60} radius={10} />
+              <RecipeThumb recipe={r} size={56} radius={12} />
               <div style={{flex:1,minWidth:0}}>
-                <div style={{...S.itemName,fontSize:'.95rem',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{r.name}</div>
-                {(r.rating>0 || meta) && <div style={{...S.itemMeta,display:'flex',alignItems:'center',gap:6}}><Rating value={r.rating} />{r.rating>0 && meta && <span>·</span>}{meta && <span>{meta}</span>}</div>}
+                <div style={{...S.itemName,fontSize:'1rem',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{r.name}</div>
                 {found[r.id]?.ing && <div style={{...S.itemMeta,color:'var(--accent)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>Uses {found[r.id].ing.toLowerCase()}</div>}
                 {filter === PANTRY_FILTER && missing[r.id] && <div style={{...S.itemMeta,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',color: missing[r.id].length ? 'var(--warning)' : 'var(--success)'}}>
                   {missing[r.id].length ? `Need ${missing[r.id].join(' and ').toLowerCase()}` : 'You have everything'}</div>}
-                {(() => { const lh = lastHad(r.id), n = meals.next['r:' + r.id];
-                  return <div style={{...S.itemMeta,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>
-                    {lh ? `Had ${hadAgo(lh)}` : 'Not had yet'}{sort === 'often' && timesHad(r.id) > 1 ? ` · ${timesHad(r.id)} times` : ''}
-                    {n && <span style={{color:'var(--success)'}}> · Next {nextText(n)}</span>}</div>; })()}
+                {(() => { const lh = lastHad(r.id), n = meals.next['r:' + r.id], mins = recipeMins(r);
+                  const bits = [mins ? fmtMins(mins) : null, lh ? `had ${hadAgo(lh)}` : 'not had yet', sort === 'often' && timesHad(r.id) > 1 ? `${timesHad(r.id)} times` : null].filter(Boolean).join(' · ');
+                  return <div style={{...S.itemMeta,display:'flex',alignItems:'center',gap:6,overflow:'hidden',whiteSpace:'nowrap'}}>
+                    {r.rating > 0 && <span style={{display:'inline-flex',alignItems:'center',gap:2,flexShrink:0}}><span style={{color:'#E0A43A'}}>★</span>{r.rating}<span style={{marginLeft:4}}>·</span></span>}
+                    <span style={{overflow:'hidden',textOverflow:'ellipsis'}}>{bits.charAt(0).toUpperCase() + bits.slice(1)}{n && <span style={{color:'var(--success)'}}> · next {nextText(n)}</span>}</span></div>; })()}
               </div>
             </div>
           );
@@ -3707,7 +3766,7 @@ function dueSuggestions(cands, shopping) {
 }
 const suggKey = s => s.last + (s.flag ? ':' + s.flag : '');
 const everyText = d => d === 7 ? 'Every week' : d % 7 === 0 && d <= 28 ? `Every ${d / 7} weeks` : d >= 28 && d <= 33 ? 'Every month' : `Every ~${d} day${d > 1 ? 's' : ''}`;
-const groupHead = { fontSize:'.72rem', fontWeight:700, textTransform:'uppercase', letterSpacing:'.06em', color:'var(--text-muted)', marginBottom:6, display:'flex', alignItems:'center', gap:6 };
+const groupHead = { fontSize:'.85rem', fontWeight:600, color:'var(--text-muted)', marginBottom:4, display:'flex', alignItems:'center', gap:8 };
 const rowTextBtn = { flex:1, minWidth:0, background:'none', border:'none', padding:0, textAlign:'left', cursor:'pointer', fontFamily:'inherit', color:'inherit' };
 const roundBtn = { width:32, height:32, borderRadius:'50%', border:'none', cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0 };
 
@@ -3902,12 +3961,13 @@ function PantryTab({data, update, isDesktop}) {
             {used ? <>
               {!listed && <button style={{...smallBtn,...S.btnSecondary}} onClick={() => addToList([item])} aria-label={`Add ${item.name} to the list`}>{Icon.cart}</button>}
               <button style={{...smallBtn,...S.btnSecondary}} onClick={() => markBought(item)}>Bought</button>
-            </> : <>
-              {item.stock === 'low'
-                ? <button style={{...smallBtn,background:'var(--warning-bg)',color:'var(--warning)'}} aria-pressed="true" aria-label={`${item.name} is running low. Tap if there's plenty`} onClick={() => setStock(item, 'in')}>Low</button>
-                : <button style={{...smallBtn,background:'var(--surface)',border:'1px solid var(--border)',color:'var(--text-muted)'}} aria-pressed="false" aria-label={`Mark ${item.name} as running low`} onClick={() => setStock(item, 'low')}>Low</button>}
-              <button style={{...smallBtn,...S.btnSecondary}} aria-label={`Mark ${item.name} as used up`} onClick={() => setStock(item, 'used')}>Used up</button>
-            </>}
+            </> : <Menu label={`Options for ${item.name}`} items={[
+                item.stock === 'low' ? { label: 'Plenty left', icon: Icon.check2, onClick: () => setStock(item, 'in') } : { label: 'Running low', icon: Icon.minus, onClick: () => setStock(item, 'low') },
+                { label: 'Used up', icon: Icon.xSm, onClick: () => setStock(item, 'used') },
+                !listed && { label: 'Add to the list', icon: Icon.cart, onClick: () => addToList([item]) },
+                { label: 'Edit', icon: Icon.pencil, onClick: () => setEditId(item.id) },
+              ]} button={(toggle, open) => <button aria-label={`Options for ${item.name}`} aria-haspopup="menu" aria-expanded={open} onClick={toggle}
+                style={{...S.iconBtn,width:34,height:34,background:'none',color:'var(--text-muted)'}}>{Icon.more}</button>} />}
           </div>
         </div>
       </div>
@@ -3923,8 +3983,8 @@ function PantryTab({data, update, isDesktop}) {
 
   return (<div>
       <PageHead title="Pantry" sub={inventory.length ? `${inStock.length} in stock${usedUp.length ? ` · ${usedUp.length} used up` : ''}` : null}>
-        <Btn secondary sm onClick={()=>setShowImport(true)}>{Icon.receipt} Receipt</Btn>
         <Btn primary sm onClick={()=>setShowAdd(true)} aria-label="Add item">{Icon.plus} Add</Btn>
+        <Menu label="More pantry options" items={[{ label: 'Add from a receipt', icon: Icon.receipt, onClick: () => setShowImport(true) }]} />
       </PageHead>
 
     {needs.length>0 && (
@@ -4184,6 +4244,9 @@ function ShoppingTab({data, update, isDesktop}) {
   const [which, setWhich] = useState('main');
   const [editId, setEditId] = useState(null);
   const [moreSugg, setMoreSugg] = useState(false);
+  // Suggestions fold away; whether you leave them open is remembered on this device (unset: open only while the list is empty)
+  const [suggOpen, setSuggOpenState] = useState(() => { try { const v = localStorage.getItem('kitchen_sugg_open'); return v == null ? null : v === '1'; } catch(e) { return null; } });
+  const setSuggOpen = v => { setSuggOpenState(v); try { localStorage.setItem('kitchen_sugg_open', v ? '1' : '0'); } catch(e) {} };
   const [morePlan, setMorePlan] = useState(false);
   const [showHave, setShowHave] = useState(false);
   const [flash, setFlash] = useFlash();
@@ -4351,13 +4414,16 @@ function ShoppingTab({data, update, isDesktop}) {
 
   return (<div>
     <PageHead title="Shopping list" sub={toBuy.main || toBuy.extras ? `${toBuy.main} to buy${toBuy.extras ? ` · ${toBuy.extras} extra${toBuy.extras > 1 ? 's' : ''}` : ''}` : null}>
-      {grouped.checked.length>0 && <Btn secondary sm onClick={clearChecked}>Clear done</Btn>}
+      <Menu label="More list options" items={[
+        grouped.checked.length > 0 && { label: `Clear ${grouped.checked.length} ticked`, icon: Icon.check2, onClick: clearChecked },
+        showFinish && { label: 'Finish shop', icon: Icon.cart, hint: `${toBuy.main} to Extras`, onClick: finishShop },
+      ]} />
     </PageHead>
 
-    <div role="tablist" aria-label="Which list" style={{display:'flex',background:'var(--border)',borderRadius:12,padding:3,marginBottom:14,...(isDesktop&&{maxWidth:360})}}>
+    <div role="tablist" aria-label="Which list" style={{display:'flex',background:'var(--fill)',borderRadius:12,padding:3,marginBottom:14,...(isDesktop&&{maxWidth:360})}}>
       {[['main', 'Main shop'], ['extras', 'Extras']].map(([k, l]) => (
         <button key={k} role="tab" aria-selected={which === k} style={segBtn(which === k)} onClick={() => { setWhich(k); setEditId(null); }}>
-          {l}{toBuy[k] > 0 && <span style={{fontSize:'.72rem',fontWeight:700,borderRadius:999,padding:'1px 7px',background:which===k?'var(--accent-bg)':'var(--surface)',color:'var(--accent)'}}>{toBuy[k]}</span>}
+          {l}{toBuy[k] > 0 && <span style={{fontSize:'.75rem',fontWeight:600,color:'var(--text-muted)'}}>{toBuy[k]}</span>}
         </button>
       ))}
     </div>
@@ -4380,18 +4446,21 @@ function ShoppingTab({data, update, isDesktop}) {
       </p>
     )}
 
-    {showFinish && (
-      <div style={{...S.card,display:'flex',alignItems:'center',gap:12,background:'var(--accent-bg)',borderColor:'transparent',...narrow}}>
-        <div style={{flex:1,minWidth:0}}>
-          <div style={{fontWeight:600,fontSize:'.88rem'}}>Couldn't get everything?</div>
-          <div style={S.itemMeta}>Clears what you got (new things go into the pantry) and moves the {toBuy.main} left to Extras.</div>
-        </div>
-        <Btn primary sm onClick={finishShop}>Finish shop</Btn>
-      </div>
-    )}
-
+    {!extras && (planItems.length > 0 || fromPlan.have.length > 0 || suggestions.length > 0 || (fromPlan.target && !fromPlan.planned)) && (() => {
+      const nPlan = planItems.length, nRe = suggestions.length, open = suggOpen ?? (!grouped.checked.length && !orderedCats.length);
+      const summary = [nPlan && `${nPlan} for ${fromPlan.target ? (fromPlan.target.offset < 2 ? fromPlan.target.label + "'s meals" : fromPlan.target.label) : 'your meals'}`, nRe && `${nRe} to restock`].filter(Boolean).join(' · ')
+        || (fromPlan.target && !fromPlan.planned ? `Nothing planned for ${fromPlan.target.label} yet` : 'Everything for your meals is on the list');
+      return (<div style={{...S.card,padding:0,margin:'4px 0 18px',...narrow}}>
+        <button aria-expanded={open} onClick={() => setSuggOpen(!open)} className="quiet-row"
+          style={{display:'flex',alignItems:'center',gap:12,width:'100%',padding:'13px 14px',background:'none',border:'none',borderRadius:16,cursor:'pointer',textAlign:'left',fontFamily:'inherit',color:'var(--text)'}}>
+          <span style={{display:'flex',color:'var(--accent)'}}>{Icon.sparkles}</span>
+          <span style={{flex:1,minWidth:0}}><span style={{display:'block',fontWeight:600,fontSize:'.95rem'}}>Suggestions{nPlan + nRe ? ` (${nPlan + nRe})` : ''}</span>
+            <span style={{...S.itemMeta,display:'block',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{summary}</span></span>
+          <span style={{display:'flex',color:'var(--text-muted)',transform:open ? 'rotate(180deg)' : 'none',transition:'transform .15s'}}>{Icon.chevD}</span>
+        </button>
+        {open && <div style={{padding:'0 14px 6px'}}>
     {!extras && fromPlan.target && !fromPlan.planned && (
-      <div style={{...S.card,display:'flex',alignItems:'center',gap:12,marginBottom:16,...narrow}} aria-label="For your meal plan">
+      <div style={{display:'flex',alignItems:'center',gap:12,padding:'6px 0 12px'}} aria-label="For your meal plan">
         <span style={{color:'var(--accent)',display:'flex'}}>{Icon.calendar}</span>
         <div style={{flex:1,minWidth:0,fontSize:'.85rem'}}>
           <div style={{fontWeight:600}}>Nothing planned for {fromPlan.target.label} yet</div>
@@ -4401,7 +4470,7 @@ function ShoppingTab({data, update, isDesktop}) {
     )}
 
     {!extras && (planItems.length > 0 || fromPlan.have.length > 0) && (
-      <div style={{...S.card,padding:'12px 14px 6px',marginBottom:16,...narrow}} aria-label="For your meal plan">
+      <div style={{padding:'2px 0 8px'}} aria-label="For your meal plan">
         <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,marginBottom:2}}>
           <div style={{...groupHead,marginBottom:0,color:'var(--accent)'}}>{Icon.calendar} {!fromPlan.target ? 'For meals coming up' : fromPlan.target.offset < 2 ? `For ${fromPlan.target.label}'s meals` : `For ${fromPlan.target.label}`}</div>
           {planItems.length > 1 && <button style={{...S.btnGhost,color:'var(--accent)',fontWeight:600,padding:'4px 0'}} onClick={() => addFromPlan(planItems)}>Add all {planItems.length}</button>}
@@ -4415,7 +4484,7 @@ function ShoppingTab({data, update, isDesktop}) {
               <div style={S.itemName}>{it.name}{it.qty && <span style={{color:'var(--text-muted)',fontWeight:400,fontSize:'.82rem'}}> · {it.qty}</span>}</div>
               <div style={{...S.itemMeta,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>For {it.from.join(', ')}</div>
             </div>
-            <button aria-label={`Add ${it.name}`} style={{...roundBtn,background:'var(--accent-bg)',color:'var(--accent)'}} onClick={() => addFromPlan([it])}>{Icon.plus}</button>
+            <button aria-label={`Add ${it.name}`} style={{...roundBtn,background:'var(--fill)',color:'var(--text)'}} onClick={() => addFromPlan([it])}>{Icon.plus}</button>
             <button className="hit" aria-label={`Not needed: ${it.name}`} title="Not needed this week" style={{...roundBtn,background:'none',color:'var(--text-muted)'}} onClick={() => hidePlanItem(it)}>{Icon.xSm}</button>
           </div>
         ))}
@@ -4430,7 +4499,7 @@ function ShoppingTab({data, update, isDesktop}) {
                 <div style={{...S.itemName,color:'var(--text-muted)'}}>{it.name}</div>
                 <div style={S.itemMeta}>{it.why[0].toUpperCase() + it.why.slice(1)} · for {it.from.join(', ')}</div>
               </div>
-              <button className="hit" aria-label={`Add ${it.name}`} style={{...roundBtn,background:'var(--accent-bg)',color:'var(--accent)'}} onClick={() => addFromPlan([it])}>{Icon.plus}</button>
+              <button className="hit" aria-label={`Add ${it.name}`} style={{...roundBtn,background:'var(--fill)',color:'var(--text)'}} onClick={() => addFromPlan([it])}>{Icon.plus}</button>
             </div>
           ))}
         </div>}
@@ -4438,7 +4507,7 @@ function ShoppingTab({data, update, isDesktop}) {
     )}
 
     {!extras && suggestions.length > 0 && (
-      <div style={{...S.card,padding:'12px 14px 6px',marginBottom:16,...narrow}} aria-label="Suggestions">
+      <div style={{padding:'10px 0 4px',borderTop:(planItems.length > 0 || fromPlan.have.length > 0) ? '1px solid var(--border)' : 'none'}} aria-label="Restock suggestions">
         <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,marginBottom:2}}>
           <div style={{...groupHead,marginBottom:0,color:'var(--accent)'}}>{Icon.sparkles} {suggestions.some(s => s.flag) ? 'Time to restock' : 'Usually bought around now'}</div>
           {suggestions.length > 1 && <button style={{...S.btnGhost,color:'var(--accent)',fontWeight:600,padding:'4px 0'}} onClick={() => addSuggestions(suggestions)}>Add all {suggestions.length}</button>}
@@ -4450,13 +4519,17 @@ function ShoppingTab({data, update, isDesktop}) {
               <div style={S.itemName}>{s.name}</div>
               <div style={S.itemMeta}>{s.flag ? <span style={{color:'var(--warning)'}}>{s.flag === 'low' ? 'Running low' : 'Used up'}</span> : everyText(s.avgDays)} · last bought {relDate(s.last).toLowerCase()}</div>
             </div>
-            <button className="hit" aria-label={`Add ${s.name}`} style={{...roundBtn,background:'var(--accent-bg)',color:'var(--accent)'}} onClick={() => addSuggestions([s])}>{Icon.plus}</button>
+            <button className="hit" aria-label={`Add ${s.name}`} style={{...roundBtn,background:'var(--fill)',color:'var(--text)'}} onClick={() => addSuggestions([s])}>{Icon.plus}</button>
             <button className="hit" aria-label={`Not this time: ${s.name}`} title="Not this time" style={{...roundBtn,background:'none',color:'var(--text-muted)'}} onClick={() => hide(s)}>{Icon.xSm}</button>
           </div>
         ))}
         {suggestions.length > 4 && <button style={{...S.btnGhost,padding:'6px 0'}} onClick={() => setMoreSugg(!moreSugg)}>{moreSugg ? 'Show fewer' : `Show ${suggestions.length - 4} more`}</button>}
       </div>
     )}
+
+        </div>}
+      </div>);
+    })()}
 
     {mine.length===0 ? (
       extras
@@ -4484,7 +4557,12 @@ function ShoppingTab({data, update, isDesktop}) {
       {!isDesktop && !swiped && <p style={{...helpText,textAlign:'center',margin:'-4px 0 14px'}}>Tip: swipe an item right to tick it off, or left to remove it.</p>}
       {grouped.checked.length>0 && (
         <div style={{marginBottom:16,marginTop:isDesktop?16:0}}>
-          <div style={{...groupHead,opacity:.6}}>Got</div>
+          <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:10,marginBottom:4}}>
+            <div style={{...groupHead,marginBottom:0}}>Got {grouped.checked.length}</div>
+            {showFinish ? <Btn primary sm onClick={finishShop} title="Clears what you got (new things go into the pantry) and moves the rest to Extras">Finish shop</Btn>
+              : <Btn secondary sm onClick={clearChecked}>Clear</Btn>}
+          </div>
+          {showFinish && <p style={{...S.itemMeta,margin:'0 0 6px'}}>Finish shop clears these (new things go into the pantry) and moves the {toBuy.main} left to Extras.</p>}
           {grouped.checked.map(item => (
             <SwipeRow key={item.id} style={S.checkRow} onRight={() => { noteSwipe(); toggleCheck(item); }} onLeft={() => { noteSwipe(); removeItem(item); }} rightLabel="Not got" leftLabel="Remove">
               <button className="hit" style={{...S.checkbox,...S.checkboxOn}} aria-label={`Not got ${item.name}`} onClick={()=>toggleCheck(item)}>{Icon.check}</button>
@@ -4702,7 +4780,7 @@ function CookingMode({ recipe, T, step, setStep, onClose, onFinish, servings, se
     return <p style={{ fontSize:'clamp(1.25rem, 4.5vw, 1.6rem)', lineHeight:1.5, fontWeight:400, margin:0 }}>{parts}</p>;
   }
 
-  const sectionHead = { fontSize:'.78rem', fontWeight:700, textTransform:'uppercase', letterSpacing:'.06em', color:'var(--text-muted)', margin:'22px 0 8px' };
+  const sectionHead = { fontSize:'.9rem', fontWeight:600, color:'var(--text-muted)', margin:'22px 0 8px' };
   const MethodList = ({ current, onPick }) => (<ol style={{ listStyle:'none', margin:0, padding:0 }}>
     {steps.map((t, i) => {
       const here = current === i + 1;
@@ -4720,7 +4798,7 @@ function CookingMode({ recipe, T, step, setStep, onClose, onFinish, servings, se
   const pct = Math.round(step / last * 100);
   const body = (() => {
     if (step === 0) return (<div>
-      <div style={{ fontSize:'.78rem', fontWeight:700, textTransform:'uppercase', letterSpacing:'.06em', color:'var(--text-muted)', marginBottom:8 }}>Get ready</div>
+      <div style={{ fontSize:'.9rem', fontWeight:600, color:'var(--text-muted)', marginBottom:8 }}>Get ready</div>
       <h2 style={{ fontSize:'1.6rem', marginBottom:8 }}>{recipe.name}</h2>
       <div style={{ display:'flex', gap:16, flexWrap:'wrap', color:'var(--text-muted)', fontSize:'.9rem', marginBottom:16 }}>
         {recipe.servings && !base && <span>{recipe.servings} servings</span>}{recipe.prepTime && <span>{recipe.prepTime} prep</span>}{recipe.cookTime && <span>{recipe.cookTime} cook</span>}
@@ -4761,7 +4839,7 @@ function CookingMode({ recipe, T, step, setStep, onClose, onFinish, servings, se
     const text = steps[step - 1];
     const ds = findDurations(text);
     return (<div>
-      <div style={{ fontSize:'.78rem', fontWeight:700, textTransform:'uppercase', letterSpacing:'.06em', color:'var(--text-muted)', marginBottom:12 }}>Step {step} of {steps.length}</div>
+      <div style={{ fontSize:'.9rem', fontWeight:600, color:'var(--text-muted)', marginBottom:12 }}>Step {step} of {steps.length}</div>
       {StepText({ text, i: step })}
       <div style={{ display:'flex', gap:8, flexWrap:'wrap', marginTop:24 }}>
         {ds.map((d, k) => <Btn key={k} secondary onClick={() => startTimer(stepLabel(step, d), d.secs)}>{Icon.timer} Start {fmtDur(d.secs)} timer</Btn>)}
@@ -4891,7 +4969,7 @@ function SidebarGlance({ data, setTab }) {
   });
   const toBuy = data.shopping.filter(i => !i.checked && i.list !== 'extras').length;
   const extras = data.shopping.filter(i => !i.checked && i.list === 'extras').length;
-  const head = { fontSize:'.68rem', fontWeight:700, textTransform:'uppercase', letterSpacing:'.07em', color:'var(--text-muted)', padding:'0 10px', margin:'0 0 6px' };
+  const head = { fontSize:'.8rem', fontWeight:600, color:'var(--text-muted)', padding:'0 10px', margin:'0 0 6px' };
   const rowBtn = { display:'flex', alignItems:'center', gap:10, width:'100%', padding:'7px 10px', border:'none', background:'transparent', borderRadius:10, cursor:'pointer', textAlign:'left', fontFamily:'inherit', color:'var(--text)' };
   return (<div style={{padding:'18px 8px 8px',borderTop:'1px solid var(--border)',margin:'14px 10px 0'}}>
     <div style={head}>Coming up</div>
