@@ -78,7 +78,7 @@ const {useState,useEffect,useCallback,useMemo,useRef,createContext,useContext} =
 // ======================== CONFIG ========================
 const SUPABASE_URL = 'https://wvedhcuebfdfkhfvphlb.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_bkeGnvruQEz3MsVDZiJ03g_bhXXDjgC';
-const APP_VERSION = '1.16.0';
+const APP_VERSION = '1.17.0';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, storageKey: 'kitchen-auth' }
 });
@@ -1198,7 +1198,22 @@ function useKitchenData(userId, sessionUserId) {
 }
 
 // ======================== SHARED COMPONENTS ========================
+const overlayStack = [];
 function Overlay({open, onClose, title, wide, children}) {
+  const closeRef = useRef(onClose); closeRef.current = onClose;
+  useEffect(() => {
+    if (!open) return;
+    const me = {}; overlayStack.push(me);
+    const onKey = e => {
+      if (e.key !== 'Escape' || e.defaultPrevented || overlayStack[overlayStack.length - 1] !== me) return;
+      e.preventDefault();
+      const t = e.target;
+      if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) && t.closest('.overlay-panel')) { t.blur(); return; }
+      closeRef.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => { window.removeEventListener('keydown', onKey); const k = overlayStack.indexOf(me); if (k >= 0) overlayStack.splice(k, 1); };
+  }, [open]);
   if(!open) return null;
   return (
     <div className="overlay-backdrop" style={S.overlayBackdrop} onClick={e=>{if(e.target===e.currentTarget)onClose()}}>
@@ -2690,6 +2705,24 @@ function normalizeImported(r, url) {
 }
 
 // ======================== RECIPES TAB ========================
+// ======================== RECIPE FORM HELPERS ========================
+// Focus a field after React has added it
+function focusField(sel) {
+  setTimeout(() => { const el = document.querySelector(sel); if (!el) return; el.focus(); try { const n = el.value.length; el.setSelectionRange(n, n); } catch(e) {} }, 0);
+}
+// A pasted list ("- 200g flour", "1. Boil the pasta") as separate lines, or null for a single line
+function pastedLines(e) {
+  const text = e.clipboardData?.getData('text') || '';
+  const lines = text.split(/\r?\n/).map(l => l.replace(/^\s*(?:[-–•*▢□☐✓]|\d+[.)]|step\s+\d+[:.]?)\s+/i, '').trim()).filter(Boolean);
+  return lines.length > 1 ? lines : null;
+}
+// "200g plain flour" -> { qty: '200g', name: 'plain flour' }; "Salt" -> { qty: '', name: 'Salt' }
+const ING_QTY_RE = /^((?:\d+(?:[.\/]\d+)?|[½¼¾⅓⅔])(?:\s*[½¼¾⅓⅔])?(?:\s*(?:-|–|to)\s*\d+(?:[.\/]\d+)?)?\s*(?:x\s*\d+(?:\.\d+)?\s*)?(?:g|kg|ml|l|oz|lb|tbsp|tsp|tablespoons?|teaspoons?|cups?|tins?|cans?|cloves?|handfuls?|pinch(?:es)?|bunch(?:es)?|slices?|rashers?|packs?|jars?)?\.?(?:\s*(?:tins?|cans?|jars?|packs?|packets?|bags?)\b)?)\s+(?:of\s+)?(.+)$/i;
+function splitIngLine(line) {
+  const m = line.match(ING_QTY_RE);
+  return m ? { qty: m[1].trim(), name: m[2].trim() } : { name: line.trim(), qty: '' };
+}
+
 // ======================== RECIPE PHOTOS ========================
 // Photos go in a Supabase Storage bucket (not in the synced data, which would make every
 // sync slow). They're shrunk on the phone first, so uploads are quick on mobile data.
@@ -2782,6 +2815,8 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared}) {
   const [imp, setImp] = useState(null); // {url, busy, error, existingId}
   const [photoBusy, setPhotoBusy] = useState(false);
   const origImage = useRef(null); // the photo the recipe had when the form opened
+  const origForm = useRef(null);  // the form as it opened, to tell if anything changed
+  useEffect(() => { if (!form) origForm.current = null; else if (origForm.current === null) origForm.current = JSON.stringify(form); }, [form]);
 
   async function runImport(rawUrl) {
     const url = (rawUrl || '').trim();
@@ -2819,6 +2854,7 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared}) {
   // Closing the form without saving: throw away a photo uploaded for it
   function cancelForm() {
     if (photoBusy) return;
+    if (form && origForm.current && JSON.stringify(form) !== origForm.current && !confirm(view === 'edit' ? 'Discard your changes to this recipe?' : 'Discard this recipe?')) return;
     if (form?.image && form.image !== origImage.current) removePhoto(form.image);
     setView(null); setForm(null);
   }
@@ -2886,15 +2922,60 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared}) {
     const f = form;
     const set = (k,v) => setForm(p=>({...p,[k]:v}));
     const updateIng = (i,k,v) => { const a=[...f.ingredients]; a[i]={...a[i],[k]:v}; set('ingredients',a); };
-    const addIng = () => set('ingredients',[...f.ingredients,{name:'',qty:''}]);
+    const addIng = () => { set('ingredients',[...f.ingredients,{name:'',qty:''}]); focusField(`[data-ing="${f.ingredients.length}"]`); };
     const rmIng = i => set('ingredients',f.ingredients.filter((_,idx)=>idx!==i));
     const updateStep = (i,v) => { const a=[...f.method]; a[i]=v; set('method',a); };
-    const addStep = () => set('method',[...f.method,'']);
+    const addStep = () => { set('method',[...f.method,'']); focusField(`[data-step="${f.method.length}"]`); };
     const rmStep = i => set('method',f.method.filter((_,idx)=>idx!==i));
+    const emptyIng = g => !g || (!g.name.trim() && !(g.qty || '').trim());
+    // Cmd/Ctrl+Enter saves from anywhere in the form
+    const saveKey = e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); if (f.name.trim() && !photoBusy) saveRecipe(); return true; } return false; };
+    function onIngKey(e, i, field) {
+      if (saveKey(e)) return;
+      const a = f.ingredients, cur = a[i];
+      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+        e.preventDefault();
+        if (emptyIng(cur)) return;
+        if (emptyIng(a[i + 1])) { focusField(`[data-ing="${i + 1}"]`); if (a[i + 1]) return; }
+        set('ingredients', [...a.slice(0, i + 1), { name:'', qty:'' }, ...a.slice(i + 1)]);
+        focusField(`[data-ing="${i + 1}"]`);
+      } else if (e.key === 'Backspace' && !e.target.value) {
+        if (field === 'qty') { e.preventDefault(); focusField(`[data-ing="${i}"]`); }
+        else if (emptyIng(cur) && a.length > 1) { e.preventDefault(); rmIng(i); focusField(`[data-ing="${Math.max(0, i - 1)}"]`); }
+      }
+    }
+    function onIngPaste(e, i) {
+      const lines = pastedLines(e); if (!lines) return;
+      e.preventDefault();
+      const a = f.ingredients, at = emptyIng(a[i]) ? i : i + 1;
+      const rows = lines.map(splitIngLine);
+      set('ingredients', [...a.slice(0, at), ...rows, ...a.slice(i + 1)]);
+      focusField(`[data-ing="${at + rows.length - 1}"]`);
+    }
+    function onStepKey(e, i) {
+      if (saveKey(e)) return;
+      const a = f.method;
+      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+        e.preventDefault();
+        if (!a[i].trim()) return;
+        if (a[i + 1] !== undefined && !a[i + 1].trim()) { focusField(`[data-step="${i + 1}"]`); return; }
+        set('method', [...a.slice(0, i + 1), '', ...a.slice(i + 1)]);
+        focusField(`[data-step="${i + 1}"]`);
+      } else if (e.key === 'Backspace' && !e.target.value && a.length > 1) {
+        e.preventDefault(); rmStep(i); focusField(`[data-step="${Math.max(0, i - 1)}"]`);
+      }
+    }
+    function onStepPaste(e, i) {
+      const lines = pastedLines(e); if (!lines) return;
+      e.preventDefault();
+      const a = f.method, at = a[i].trim() ? i + 1 : i;
+      set('method', [...a.slice(0, at), ...lines, ...a.slice(i + 1)]);
+      focusField(`[data-step="${at + lines.length - 1}"]`);
+    }
     return (<div>
       {f.source && !f.id && <div style={{background:'var(--success-bg)',borderRadius:10,padding:'10px 12px',fontSize:'.85rem',marginBottom:14}}>
         Imported from <strong>{(()=>{try{return new URL(f.source).hostname.replace(/^www\./,'')}catch(e){return 'the web'}})()}</strong>. Check it over, then save.</div>}
-      <div style={S.field}><label style={S.label}>Name</label><input value={f.name} onChange={e=>set('name',e.target.value)} placeholder="Recipe name" /></div>
+      <div style={S.field}><label style={S.label}>Name</label><input value={f.name} onChange={e=>set('name',e.target.value)} onKeyDown={saveKey} placeholder="Recipe name" /></div>
       <PhotoPicker image={f.image} onChange={url => set('image', url)} onBusy={setPhotoBusy} />
       <div style={S.fieldRow}>
         <div style={{...S.field,flex:1}}><label style={S.label}>Servings</label><input value={f.servings} onChange={e=>set('servings',e.target.value)} placeholder="4" /></div>
@@ -2918,16 +2999,20 @@ function RecipesTab({data, update, isDesktop, cook, sharedUrl, clearShared}) {
       <div style={S.sectionTitle}>Ingredients</div>
       {f.ingredients.map((ing,i) => (
         <div key={i} style={S.ingRow}>
-          <input style={{flex:2}} placeholder="Ingredient" value={ing.name} onChange={e=>updateIng(i,'name',e.target.value)} />
-          <input style={{flex:1}} placeholder="Qty" value={ing.qty} onChange={e=>updateIng(i,'qty',e.target.value)} />
+          <input style={{flex:2}} placeholder="Ingredient" value={ing.name} data-ing={i} enterKeyHint="next" aria-label={`Ingredient ${i+1}`}
+            onChange={e=>updateIng(i,'name',e.target.value)} onKeyDown={e=>onIngKey(e,i,'name')} onPaste={e=>onIngPaste(e,i)} />
+          <input style={{flex:1}} placeholder="Qty" value={ing.qty} data-ing-qty={i} enterKeyHint="next" aria-label={`Quantity ${i+1}`}
+            onChange={e=>updateIng(i,'qty',e.target.value)} onKeyDown={e=>onIngKey(e,i,'qty')} />
           {f.ingredients.length>1 && <button style={S.removeBtn} aria-label="Remove ingredient" onClick={()=>rmIng(i)}>{Icon.xSm}</button>}
         </div>
       ))}
       <button style={S.btnGhost} onClick={addIng}>+ Add ingredient</button>
+      <p style={{...helpText,margin:'2px 0 0'}}>Press Enter for the next one. You can also paste a whole list.</p>
       <div style={S.sectionTitle}>Method</div>
       {f.method.map((step,i) => (
         <div key={i} style={S.ingRow}>
-          <input style={{flex:1}} placeholder={`Step ${i+1}`} value={step} onChange={e=>updateStep(i,e.target.value)} />
+          <input style={{flex:1}} placeholder={`Step ${i+1}`} value={step} data-step={i} enterKeyHint="next" aria-label={`Step ${i+1}`}
+            onChange={e=>updateStep(i,e.target.value)} onKeyDown={e=>onStepKey(e,i)} onPaste={e=>onStepPaste(e,i)} />
           {f.method.length>1 && <button style={S.removeBtn} aria-label="Remove step" onClick={()=>rmStep(i)}>{Icon.xSm}</button>}
         </div>
       ))}
